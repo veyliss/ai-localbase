@@ -554,7 +554,12 @@ body,
 
 .chat-topbar-actions {
   display: inline-flex;
-  gap: 2px;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .chat-topbar-action-btn {
@@ -650,11 +655,11 @@ body,
   top: -12px;
   right: 0;
   gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--border-color);
-  border-radius: 7px;
-  background: var(--surface-primary);
-  box-shadow: var(--shadow-sm);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .message-action-btn {
@@ -663,6 +668,7 @@ body,
   border: 0;
   border-radius: 5px;
   background: transparent;
+  color: var(--text-tertiary);
 }
 
 .message-action-btn:hover {
@@ -2084,7 +2090,7 @@ body,
   border-radius: 8px;
   background: var(--surface-primary);
   color: var(--color-primary-active);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 
 .settings-main-header h3 {
@@ -2114,7 +2120,7 @@ body,
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--surface-primary);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 
 .settings-overview-metric {
@@ -2138,7 +2144,7 @@ body,
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--surface-primary);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 
 .settings-overview-section > header {
@@ -2190,7 +2196,7 @@ body,
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--surface-primary);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 
 .settings-form-section {
@@ -2218,7 +2224,7 @@ body,
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--surface-primary);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 
 .settings-preset-section {
@@ -2302,7 +2308,7 @@ body,
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--surface-primary);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 
 .settings-security-subnav button {
@@ -2340,7 +2346,7 @@ body,
   padding-right: clamp(28px, 4vw, 52px);
   padding-left: clamp(28px, 4vw, 52px);
   border-top-color: var(--border-subtle);
-  box-shadow: 0 -10px 30px color-mix(in srgb, var(--text-primary) 5%, transparent);
+  box-shadow: 0 -1px 0 var(--border-subtle);
 }
 
 @media (min-width: 769px) {
@@ -4730,23 +4736,20 @@ body,
 .knowledge-workspace-page .kb-rail-item {
   min-height: 64px;
   overflow: hidden;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: 8px;
   transition:
-    border-color var(--transition-fast),
     background var(--transition-fast),
     box-shadow var(--transition-fast);
 }
 
 .knowledge-workspace-page .kb-rail-item:hover {
-  border-color: var(--border-subtle);
-  background: color-mix(in srgb, var(--surface-primary) 72%, transparent);
+  background: var(--color-sidebar-hover);
 }
 
 .knowledge-workspace-page .kb-rail-item--active {
-  border-color: var(--border-color);
-  background: var(--surface-primary);
-  box-shadow: var(--shadow-sm);
+  background: var(--color-primary-soft);
+  box-shadow: inset 3px 0 0 var(--color-primary);
 }
 
 .knowledge-workspace-page .kb-rail-main {
@@ -4770,7 +4773,7 @@ body,
 }
 
 .knowledge-workspace-page .kb-rail-item--active .kb-rail-item-icon {
-  background: var(--color-primary-soft);
+  background: transparent;
   color: var(--color-primary-active);
 }
 
@@ -4855,7 +4858,7 @@ body,
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--surface-primary);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 
 .knowledge-workspace-page .kb-workspace-metrics > div {
@@ -5349,8 +5352,8 @@ body,
   .message-action-btn {
     width: 30px;
     height: 30px;
-    border: 1px solid var(--border-color);
-    background: var(--surface-primary);
+    border: 1px solid transparent;
+    background: var(--surface-secondary);
   }
 
   .welcome-message {
@@ -5631,7 +5634,7 @@ body,
   .settings-save-bar {
     min-height: 64px;
     padding: 10px 14px;
-    box-shadow: 0 -6px 18px color-mix(in srgb, var(--text-primary) 4%, transparent);
+    box-shadow: 0 -1px 0 var(--border-subtle);
   }
 
   .settings-save-state small {

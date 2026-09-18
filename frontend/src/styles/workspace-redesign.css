@@ -5117,6 +5117,11 @@ body,
     overflow-y: visible;
     border-right: 0;
     border-bottom: 1px solid var(--border-color);
+    scrollbar-width: none;
+  }
+
+  .knowledge-workspace-page .kb-rail::-webkit-scrollbar {
+    display: none;
   }
 
   .knowledge-workspace-page .kb-rail-head {
@@ -5952,6 +5957,16 @@ body,
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Workspace keyboard focus states */
+.settings-nav-item:focus-visible,
+.chat-topbar-action-btn:focus-visible,
+.message-action-btn:focus-visible,
+.knowledge-workspace-page .kb-rail-main:focus-visible,
+.knowledge-workspace-page .kb-workspace-view-tabs button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-primary) 62%, transparent);
+  outline-offset: -2px;
 }
 
 .knowledge-workspace-page .kb-health-verification {

@@ -799,13 +799,13 @@ body,
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--surface-primary);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-sm);
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .input-container:focus-within {
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-focus), var(--shadow-md);
+  border-color: color-mix(in srgb, var(--color-primary) 72%, var(--border-color));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 12%, transparent), var(--shadow-sm);
 }
 
 .input-container textarea {
@@ -1967,19 +1967,19 @@ body,
 
 /* Settings workspace refinement */
 .settings-layout {
-  grid-template-columns: 276px minmax(0, 1fr);
+  grid-template-columns: 248px minmax(0, 1fr);
   background: var(--surface-secondary);
 }
 
 .settings-sidebar {
-  padding: 0 18px 22px;
+  padding: 0 14px 20px;
   background: color-mix(in srgb, var(--surface-secondary) 84%, var(--surface-primary));
 }
 
 .settings-workspace-sidebar-header {
-  min-height: 88px;
-  margin: 0 -18px 18px;
-  padding: 0 20px;
+  min-height: 80px;
+  margin: 0 -14px 14px;
+  padding: 0 16px;
   border-bottom-color: var(--border-subtle);
 }
 
@@ -2006,44 +2006,42 @@ body,
 }
 
 .settings-nav {
-  gap: 6px;
+  gap: 3px;
 }
 
 .settings-nav-item {
-  min-height: 62px;
-  gap: 12px;
-  padding: 9px 10px;
-  border: 1px solid transparent;
+  min-height: 54px;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
   border-radius: 8px;
   transition:
-    border-color var(--transition-fast),
     background var(--transition-fast),
     color var(--transition-fast),
     box-shadow var(--transition-fast);
 }
 
 .settings-nav-item:hover {
-  border-color: var(--border-subtle);
-  background: color-mix(in srgb, var(--surface-primary) 70%, transparent);
+  background: var(--color-sidebar-hover);
+  color: var(--text-primary);
 }
 
 .settings-nav-item.active {
-  border-color: var(--border-color);
-  background: var(--surface-primary);
+  background: var(--color-primary-soft);
   color: var(--color-primary-active);
-  box-shadow: var(--shadow-sm);
+  box-shadow: inset 3px 0 0 var(--color-primary);
 }
 
 .settings-nav-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--surface-primary) 76%, transparent);
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-secondary);
 }
 
 .settings-nav-item.active .settings-nav-icon {
-  background: var(--color-primary-soft);
+  background: transparent;
   color: var(--color-primary-active);
 }
 
@@ -2067,9 +2065,9 @@ body,
 }
 
 .settings-main-header {
-  min-height: 88px;
+  min-height: 80px;
   gap: 12px;
-  padding: 14px clamp(32px, 5vw, 64px);
+  padding: 14px clamp(28px, 4vw, 52px);
   background: color-mix(in srgb, var(--surface-primary) 92%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -2100,7 +2098,7 @@ body,
 }
 
 .settings-content-scroll {
-  padding: 32px clamp(32px, 5vw, 64px) 54px;
+  padding: 28px clamp(28px, 4vw, 52px) 48px;
 }
 
 .settings-content-scroll > .settings-tab-content,
@@ -2339,8 +2337,8 @@ body,
 
 .settings-save-bar {
   min-height: 64px;
-  padding-right: clamp(32px, 5vw, 64px);
-  padding-left: clamp(32px, 5vw, 64px);
+  padding-right: clamp(28px, 4vw, 52px);
+  padding-left: clamp(28px, 4vw, 52px);
   border-top-color: var(--border-subtle);
   box-shadow: 0 -10px 30px color-mix(in srgb, var(--text-primary) 5%, transparent);
 }
@@ -5473,9 +5471,15 @@ body,
 
   .settings-nav-item.active,
   .settings-nav-item:hover {
-    background: transparent;
+    background: var(--color-sidebar-hover);
     color: var(--text-primary);
     box-shadow: none;
+  }
+
+  .settings-nav-item.active {
+    background: var(--color-primary-soft);
+    color: var(--color-primary-active);
+    box-shadow: inset 3px 0 0 var(--color-primary);
   }
 
   .settings-nav-description {

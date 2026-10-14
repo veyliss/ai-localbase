@@ -24,6 +24,7 @@ const (
 	indexErrorSourceChanged           = "source_changed"
 	indexErrorSourceUnreadable        = "source_unreadable"
 	indexErrorVectorDimensionMismatch = "vector_dimension_mismatch"
+	indexErrorResourceLimit           = "document_parse_limit"
 	indexErrorRuleOutdated            = "index_rule_outdated"
 	indexErrorFailed                  = "index_failed"
 )
@@ -147,6 +148,9 @@ func classifyIndexError(err error) string {
 	if errors.Is(err, fs.ErrNotExist) || strings.Contains(strings.ToLower(err.Error()), "source file unavailable") || strings.Contains(strings.ToLower(err.Error()), "no such file") {
 		return indexErrorSourceMissing
 	}
+	if errors.Is(err, util.ErrDocumentTextTooLarge) || errors.Is(err, util.ErrDocumentInputTooLarge) || errors.Is(err, util.ErrDocumentParseLimit) {
+		return indexErrorResourceLimit
+	}
 	lower := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(lower, "checksum"), strings.Contains(lower, "source file changed"):
@@ -176,6 +180,8 @@ func publicIndexError(code string) string {
 		return "原文无法读取或解析"
 	case indexErrorVectorDimensionMismatch:
 		return "向量维度与当前索引配置不一致"
+	case indexErrorResourceLimit:
+		return "文档超过解析资源上限，请缩小文件或拆分后重试"
 	case indexErrorRuleOutdated:
 		return "索引规则已更新，需要重建索引"
 	case indexErrorFailed:

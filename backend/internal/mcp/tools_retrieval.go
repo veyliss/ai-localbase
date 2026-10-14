@@ -100,7 +100,6 @@ func newRetrievalTools(appService AppServiceReader) []ToolDefinition {
 			ReadOnly:        true,
 			PermissionLevel: ToolPermissionReadOnly,
 			Handler: func(ctx context.Context, args map[string]any) (ToolCallResult, error) {
-				_ = ctx
 				query, err := requiredStringArg(args, "query")
 				if err != nil {
 					return ToolCallResult{}, err
@@ -110,7 +109,7 @@ func newRetrievalTools(appService AppServiceReader) []ToolDefinition {
 				if documentID == "" && knowledgeBaseID == "" {
 					return ToolCallResult{}, fmt.Errorf("documentId or knowledgeBaseId is required")
 				}
-				result, sources, ok, err := appService.QueryStructuredData(model.ChatCompletionRequest{
+				result, sources, ok, err := appService.QueryStructuredDataWithContext(ctx, model.ChatCompletionRequest{
 					KnowledgeBaseID: knowledgeBaseID,
 					DocumentID:      documentID,
 					KnowledgeScope:  "selected",
@@ -222,7 +221,7 @@ func newRetrievalTools(appService AppServiceReader) []ToolDefinition {
 					}},
 					Embedding: embeddingModelConfigFromAppConfig(appService.GetConfig()),
 				}
-				structuredData, sources, structuredUsed, err := appService.QueryStructuredData(chatReq)
+				structuredData, sources, structuredUsed, err := appService.QueryStructuredDataWithContext(ctx, chatReq)
 				if err != nil {
 					return ToolCallResult{}, err
 				}

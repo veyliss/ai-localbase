@@ -44,7 +44,7 @@ func (s *AppService) captureIndexedDocumentWithContextForOperation(ctx context.C
 
 	var tables []model.IndexedTable
 	if isStructuredDocument(document) {
-		parsed, err := util.ExtractStructuredTables(document.Path)
+		parsed, err := util.ExtractStructuredTablesWithContext(ctx, document.Path)
 		if err != nil {
 			return model.Document{}, fmt.Errorf("extract indexed structured tables: %w", err)
 		}
@@ -78,15 +78,26 @@ func (s *AppService) loadIndexedDocumentArtifact(document model.Document) (index
 }
 
 func (s *AppService) resolveDocumentContent(document model.Document) (string, string, error) {
+	return s.resolveDocumentContentWithContext(context.Background(), document)
+}
+
+func (s *AppService) resolveDocumentContentWithContext(ctx context.Context, document model.Document) (string, string, error) {
+	ctx = normalizeServiceContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return "", "unavailable", err
+	}
 	artifact, found, err := s.loadIndexedDocumentArtifact(document)
 	if err != nil {
 		return "", "unavailable", err
 	}
 	if found {
+		if err := ctx.Err(); err != nil {
+			return "", "unavailable", err
+		}
 		return artifact.Content, "indexed", nil
 	}
 
-	content, err := util.ExtractDocumentText(document.Path)
+	content, err := util.ExtractDocumentTextWithContext(ctx, document.Path)
 	if err != nil {
 		return "", "unavailable", fmt.Errorf("extract document text: %w", err)
 	}
@@ -94,15 +105,26 @@ func (s *AppService) resolveDocumentContent(document model.Document) (string, st
 }
 
 func (s *AppService) resolveStructuredTables(document model.Document) ([]util.StructuredTable, string, error) {
+	return s.resolveStructuredTablesWithContext(context.Background(), document)
+}
+
+func (s *AppService) resolveStructuredTablesWithContext(ctx context.Context, document model.Document) ([]util.StructuredTable, string, error) {
+	ctx = normalizeServiceContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, "unavailable", err
+	}
 	artifact, found, err := s.loadIndexedDocumentArtifact(document)
 	if err != nil {
 		return nil, "unavailable", err
 	}
 	if found {
+		if err := ctx.Err(); err != nil {
+			return nil, "unavailable", err
+		}
 		return indexedTablesToStructured(artifact.Tables), "indexed", nil
 	}
 
-	tables, err := util.ExtractStructuredTables(document.Path)
+	tables, err := util.ExtractStructuredTablesWithContext(ctx, document.Path)
 	if err != nil {
 		return nil, "unavailable", fmt.Errorf("extract structured tables: %w", err)
 	}

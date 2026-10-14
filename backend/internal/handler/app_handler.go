@@ -1008,7 +1008,7 @@ func (h *AppHandler) handleUpload(c *gin.Context, candidateKnowledgeBaseID strin
 		Source:          "http",
 		Version:         1,
 		Path:            destination,
-		ContentPreview:  util.ExtractContentPreview(destination),
+		ContentPreview:  util.ExtractContentPreviewWithContext(c.Request.Context(), destination),
 	}
 
 	uploaded, err := h.appService.IndexDocumentWithContext(c.Request.Context(), document)

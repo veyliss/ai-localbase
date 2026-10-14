@@ -37,6 +37,7 @@ const KnowledgeHealthPanel: React.FC<KnowledgeHealthPanelProps> = ({
       case 'source_changed': return '原文已变化'
       case 'source_unreadable': return '原文不可读'
       case 'vector_dimension_mismatch': return '向量维度不一致'
+      case 'document_parse_limit': return '文档超过解析上限'
       case 'index_rule_outdated': return '索引规则过期'
       case 'index_failed': return '索引失败'
       default: return code || '未分类'

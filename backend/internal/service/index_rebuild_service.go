@@ -202,7 +202,7 @@ func reindexDocumentWithConfig(ctx context.Context, s *AppService, cfg model.App
 		return model.Document{}, indexGenerationReceipt{}, err
 	}
 	document.IndexFence = operation.Fence
-	content, err := util.ExtractDocumentText(document.Path)
+	content, err := util.ExtractDocumentTextWithContext(ctx, document.Path)
 	if err != nil {
 		return model.Document{}, indexGenerationReceipt{}, fmt.Errorf("extract uploaded document text: %w", err)
 	}

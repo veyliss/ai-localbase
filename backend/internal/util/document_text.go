@@ -1,10 +1,9 @@
 package util
 
 import (
-	"bytes"
-	"encoding/csv"
+	"context"
+	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,20 +14,39 @@ import (
 	"unicode"
 
 	pdf "github.com/ledongthuc/pdf"
-	"github.com/xuri/excelize/v2"
 )
 
 func ExtractDocumentText(path string) (string, error) {
+	return ExtractDocumentTextWithContext(context.Background(), path)
+}
+
+func ExtractDocumentTextWithContext(ctx context.Context, path string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	release, err := acquireDocumentExtraction(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
+	case ".txt", ".md", ".pdf", ".csv", ".xlsx":
+	default:
+		return "", fmt.Errorf("unsupported file type: %s", ext)
+	}
+	if err := validateDocumentInput(ctx, path); err != nil {
+		return "", err
+	}
+	switch ext {
 	case ".txt", ".md":
-		return extractPlainTextFile(path)
+		return extractPlainTextFileWithContext(ctx, path)
 	case ".pdf":
-		return extractPDFText(path)
+		return extractPDFTextWithContext(ctx, path)
 	case ".csv":
-		return extractCSVText(path)
+		return extractCSVTextWithContext(ctx, path)
 	case ".xlsx":
-		return extractXLSXText(path)
+		return extractXLSXTextWithContext(ctx, path)
 	default:
 		return "", fmt.Errorf("unsupported file type: %s", ext)
 	}
@@ -120,100 +138,135 @@ func isMarkdownTableSeparator(line string) bool {
 	return compact == ""
 }
 
-func extractPlainTextFile(path string) (string, error) {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-
-	return normalizeExtractedText(string(content)), nil
-}
-
-func extractPDFText(path string) (string, error) {
-	// 优先使用 pdftotext（poppler），对中文 PDF 支持更好
-	if text, err := extractPDFTextWithPdftotext(path); err == nil && strings.TrimSpace(text) != "" {
-		return text, nil
-	}
-
-	// 回退到 Go 库
-	return extractPDFTextWithGoLib(path)
-}
-
-func extractPDFTextWithPdftotext(path string) (string, error) {
-	pdftotextPath, err := exec.LookPath("pdftotext")
-	if err != nil {
-		return "", fmt.Errorf("pdftotext not found")
-	}
-
-	var stdout, stderr bytes.Buffer
-	cmd := exec.Command(pdftotextPath, "-enc", "UTF-8", "-layout", path, "-")
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("pdftotext: %w: %s", err, stderr.String())
-	}
-
-	return normalizeExtractedText(stdout.String()), nil
-}
-
-func extractPDFTextWithGoLib(path string) (string, error) {
-	file, reader, err := pdf.Open(path)
-	if err != nil {
-		return "", fmt.Errorf("open pdf: %w", err)
-	}
-	defer file.Close()
-
-	plainTextReader, err := reader.GetPlainText()
-	if err != nil {
-		return "", fmt.Errorf("extract pdf text: %w", err)
-	}
-
-	content, err := io.ReadAll(plainTextReader)
-	if err != nil {
-		return "", fmt.Errorf("read pdf text: %w", err)
-	}
-
-	return normalizeExtractedText(string(content)), nil
-}
-
-func extractCSVText(path string) (string, error) {
+func extractPlainTextFileWithContext(ctx context.Context, path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer file.Close()
+	content, err := readDocumentTextWithLimit(ctx, file, maxDocumentTextBytes)
+	if err != nil {
+		return "", err
+	}
 
-	reader := csv.NewReader(file)
-	records, err := reader.ReadAll()
+	return normalizeExtractedTextWithContext(ctx, string(content))
+}
+
+func extractPDFTextWithContext(ctx context.Context, path string) (string, error) {
+	// 优先使用 pdftotext（poppler），对中文 PDF 支持更好
+	text, commandErr := extractPDFTextWithPdftotext(ctx, path)
+	if commandErr == nil && strings.TrimSpace(text) != "" {
+		return text, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if errors.Is(commandErr, ErrDocumentTextTooLarge) {
+		return "", commandErr
+	}
+
+	// 回退到 Go 库
+	return extractPDFTextWithGoLib(ctx, path)
+}
+
+func extractPDFTextWithPdftotext(ctx context.Context, path string) (string, error) {
+	pdftotextPath, err := exec.LookPath("pdftotext")
+	if err != nil {
+		return "", fmt.Errorf("pdftotext not found")
+	}
+
+	commandCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stdout := &cappedOutputBuffer{limit: maxDocumentTextBytes}
+	stdout.onLimit = cancel
+	stderr := &truncatedOutputBuffer{limit: maxParserErrorBytes}
+	cmd := exec.CommandContext(commandCtx, pdftotextPath, "-enc", "UTF-8", "-layout", path, "-")
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		if stdout.limitReached {
+			return "", ErrDocumentTextTooLarge
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		return "", fmt.Errorf("pdftotext: %w: %s", err, boundedParserError(stderr.data))
+	}
+	if stdout.limitReached {
+		return "", ErrDocumentTextTooLarge
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
+	return normalizeExtractedTextWithContext(ctx, string(stdout.data))
+}
+
+func extractPDFTextWithGoLib(ctx context.Context, path string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	file, reader, err := pdf.Open(path)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		return "", fmt.Errorf("open pdf: %w", err)
+	}
+	defer file.Close()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
+	plainTextReader, err := reader.GetPlainText()
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		return "", fmt.Errorf("extract pdf text: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
+	content, err := readDocumentTextWithLimit(ctx, plainTextReader, maxDocumentTextBytes)
+	if err != nil {
+		return "", fmt.Errorf("read pdf text: %w", err)
+	}
+
+	return normalizeExtractedTextWithContext(ctx, string(content))
+}
+
+func extractCSVTextWithContext(ctx context.Context, path string) (string, error) {
+	records, err := readCSVRowsWithContext(ctx, path)
 	if err != nil {
 		return "", fmt.Errorf("read csv: %w", err)
 	}
-
-	return normalizeExtractedText(buildDelimitedTableText(filepath.Base(path), "", records)), nil
+	text := buildDelimitedTableText(filepath.Base(path), "", records)
+	if len(text) > maxDocumentTextBytes {
+		return "", ErrDocumentTextTooLarge
+	}
+	return normalizeExtractedTextWithContext(ctx, text)
 }
 
-func extractXLSXText(path string) (string, error) {
-	workbook, err := excelize.OpenFile(path)
-	if err != nil {
-		return "", fmt.Errorf("open xlsx: %w", err)
-	}
-	defer func() { _ = workbook.Close() }()
-
-	sheets := workbook.GetSheetList()
-	sections := make([]string, 0, len(sheets))
-	for _, sheet := range sheets {
-		rows, err := workbook.GetRows(sheet)
-		if err != nil {
-			return "", fmt.Errorf("read xlsx sheet %s: %w", sheet, err)
-		}
+func extractXLSXTextWithContext(ctx context.Context, path string) (string, error) {
+	sections := make([]string, 0)
+	totalBytes := 0
+	err := walkXLSXRowsWithContext(ctx, path, func(sheet string, rows [][]string) error {
 		text := buildDelimitedTableText(filepath.Base(path), sheet, rows)
-		if strings.TrimSpace(text) == "" {
-			continue
+		totalBytes += len(text)
+		if totalBytes > maxDocumentTextBytes {
+			return ErrDocumentTextTooLarge
 		}
-		sections = append(sections, text)
+		if strings.TrimSpace(text) != "" {
+			sections = append(sections, text)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
 	}
-
-	return normalizeExtractedText(strings.Join(sections, "\n\n")), nil
+	return normalizeExtractedTextWithContext(ctx, strings.Join(sections, "\n\n"))
 }
 
 func buildDelimitedTableText(fileName, sheetName string, rows [][]string) string {
@@ -430,7 +483,13 @@ func trimTrailingEmptyCells(row []string) []string {
 	return trimmed
 }
 
-func normalizeExtractedText(text string) string {
+func normalizeExtractedTextWithContext(ctx context.Context, text string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	text = strings.ReplaceAll(text, "\u0000", "")
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
@@ -439,7 +498,12 @@ func normalizeExtractedText(text string) string {
 
 	// 统计每行出现次数，过滤高频重复行（水印）
 	lineCount := make(map[string]int, len(lines))
-	for _, line := range lines {
+	for index, line := range lines {
+		if index%512 == 0 {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+		}
 		trimmed := strings.TrimSpace(line)
 		if trimmed != "" {
 			lineCount[trimmed]++
@@ -454,7 +518,12 @@ func normalizeExtractedText(text string) string {
 
 	cleanedLines := make([]string, 0, len(lines))
 	blankLineCount := 0
-	for _, line := range lines {
+	for index, line := range lines {
+		if index%512 == 0 {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+		}
 		line = strings.TrimSpace(line)
 		if line == "" {
 			blankLineCount++
@@ -472,7 +541,10 @@ func normalizeExtractedText(text string) string {
 		cleanedLines = append(cleanedLines, line)
 	}
 
-	return strings.TrimSpace(strings.Join(cleanedLines, "\n"))
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(strings.Join(cleanedLines, "\n")), nil
 }
 
 // SemanticChunkConfig 语义切分配置

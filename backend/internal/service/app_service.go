@@ -890,7 +890,7 @@ func (s *AppService) registerStagedUploadAsForJobWithLease(ctx context.Context, 
 		Version:         1,
 		Checksum:        staged.SHA256,
 		Path:            permanentPath,
-		ContentPreview:  util.ExtractContentPreview(permanentPath),
+		ContentPreview:  util.ExtractContentPreviewWithContext(ctx, permanentPath),
 	}
 	if err := ctx.Err(); err != nil {
 		_ = os.Remove(permanentPath)
@@ -4467,18 +4467,30 @@ func (s *AppService) GetDocumentDetailWithOptions(knowledgeBaseID, documentID, f
 
 func (s *AppService) GetDocumentDetailWithContext(ctx context.Context, knowledgeBaseID, documentID, focusChunkID string, options DocumentDetailOptions) (model.DocumentDetailResponse, error) {
 	ctx = normalizeServiceContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return model.DocumentDetailResponse{}, err
+	}
 	document, err := s.findDocument(knowledgeBaseID, documentID)
 	if err != nil {
 		return model.DocumentDetailResponse{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return model.DocumentDetailResponse{}, err
+	}
 
-	content, contentSource, err := s.resolveDocumentContent(document)
+	content, contentSource, err := s.resolveDocumentContentWithContext(ctx, document)
 	if err != nil {
 		return model.DocumentDetailResponse{}, err
 	}
 
 	chunks := s.rag.BuildDocumentChunks(document, content)
+	if err := ctx.Err(); err != nil {
+		return model.DocumentDetailResponse{}, err
+	}
 	vectorHealth := s.documentVectorHealth(ctx, knowledgeBaseID, document, s.inspectKnowledgeBaseQdrantHealth(ctx, knowledgeBaseID))
+	if err := ctx.Err(); err != nil {
+		return model.DocumentDetailResponse{}, err
+	}
 	return buildDocumentDetailResponse(s, document, content, contentSource, chunks, focusChunkID, options, vectorHealth), nil
 }
 
@@ -4524,8 +4536,14 @@ func (s *AppService) GetKnowledgeBaseHealthWithContext(ctx context.Context, know
 	indexedVectorChecks := 0
 	vectorCheckFailed := false
 	for _, document := range kb.Documents {
+		if err := ctx.Err(); err != nil {
+			return model.KnowledgeBaseHealthResponse{}, err
+		}
 		vectorHealth := s.documentVectorHealth(ctx, knowledgeBaseID, document, qdrantHealth)
-		item := s.buildKnowledgeBaseDocumentHealth(document, vectorHealth)
+		item := s.buildKnowledgeBaseDocumentHealthWithContext(ctx, document, vectorHealth)
+		if err := ctx.Err(); err != nil {
+			return model.KnowledgeBaseHealthResponse{}, err
+		}
 		documents = append(documents, item)
 
 		switch document.Status {
@@ -4686,6 +4704,10 @@ func qdrantHealthErrorCode(err error) string {
 }
 
 func (s *AppService) buildKnowledgeBaseDocumentHealth(document model.Document, vectorHealth documentVectorHealth) model.KnowledgeBaseDocumentHealth {
+	return s.buildKnowledgeBaseDocumentHealthWithContext(context.Background(), document, vectorHealth)
+}
+
+func (s *AppService) buildKnowledgeBaseDocumentHealthWithContext(ctx context.Context, document model.Document, vectorHealth documentVectorHealth) model.KnowledgeBaseDocumentHealth {
 	errorCode := documentIndexErrorCode(document)
 	item := model.KnowledgeBaseDocumentHealth{
 		DocumentID:           document.ID,
@@ -4706,7 +4728,7 @@ func (s *AppService) buildKnowledgeBaseDocumentHealth(document model.Document, v
 		),
 	}
 
-	content, _, err := s.resolveDocumentContent(document)
+	content, _, err := s.resolveDocumentContentWithContext(ctx, document)
 	if err == nil {
 		item.RawContentChars = len([]rune(content))
 		item.RawContentAvailable = strings.TrimSpace(content) != ""

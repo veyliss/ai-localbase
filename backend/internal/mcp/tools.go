@@ -24,7 +24,7 @@ type AppServiceReader interface {
 	GetConversation(id string) (*model.Conversation, error)
 	BuildRetrievalContext(req model.ChatCompletionRequest) (string, []map[string]string, error)
 	DebugRetrieve(req model.RetrievalDebugRequest) (model.RetrievalDebugResponse, error)
-	QueryStructuredData(req model.ChatCompletionRequest) (service.StructuredDataQueryResult, []map[string]string, bool, error)
+	QueryStructuredDataWithContext(ctx context.Context, req model.ChatCompletionRequest) (service.StructuredDataQueryResult, []map[string]string, bool, error)
 	ListEvalRuns(knowledgeBaseID, datasetID string) []model.EvalRunSummary
 	GenerateEvalDataset(req model.GenerateEvalDatasetRequest) (model.GenerateEvalDatasetResponse, error)
 	AddEvalDatasetCandidate(req model.AddEvalDatasetCandidateRequest) (model.AddEvalDatasetCandidateResponse, error)

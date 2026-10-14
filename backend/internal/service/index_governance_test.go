@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ai-localbase/internal/model"
+	"ai-localbase/internal/util"
 )
 
 func TestEnrichDocumentGovernanceAddsSourceVersionAndChecksum(t *testing.T) {
@@ -68,6 +69,13 @@ func TestPublicIndexRunRecordClassifiesLegacyInternalError(t *testing.T) {
 	})
 	if record.ErrorCode != indexErrorSourceMissing || record.Error != publicIndexError(indexErrorSourceMissing) {
 		t.Fatalf("expected classified public legacy error, got %+v", record)
+	}
+}
+
+func TestClassifyIndexErrorReportsDocumentResourceLimit(t *testing.T) {
+	code, message := PublicIndexFailure(util.ErrDocumentTextTooLarge)
+	if code != indexErrorResourceLimit || message != "文档超过解析资源上限，请缩小文件或拆分后重试" {
+		t.Fatalf("expected actionable parse limit failure, got code=%q message=%q", code, message)
 	}
 }
 

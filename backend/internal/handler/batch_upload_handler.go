@@ -246,7 +246,7 @@ func (h *AppHandler) GetDocumentIndexStatus(c *gin.Context) {
 // VerifyDocumentIndex checks the durable content snapshot and evidence
 // coordinates without exposing the original filesystem path.
 func (h *AppHandler) VerifyDocumentIndex(c *gin.Context) {
-	verification, err := h.appService.VerifyIndexedDocument(c.Param("id"), c.Param("documentId"))
+	verification, err := h.appService.VerifyIndexedDocumentWithContext(c.Request.Context(), c.Param("id"), c.Param("documentId"))
 	if err != nil {
 		writeError(c, http.StatusNotFound, "document not found")
 		return

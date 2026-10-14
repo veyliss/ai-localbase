@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -83,6 +84,14 @@ type structuredRowMatch struct {
 }
 
 func (s *AppService) QueryStructuredData(req model.ChatCompletionRequest) (StructuredDataQueryResult, []map[string]string, bool, error) {
+	return s.QueryStructuredDataWithContext(context.Background(), req)
+}
+
+func (s *AppService) QueryStructuredDataWithContext(ctx context.Context, req model.ChatCompletionRequest) (StructuredDataQueryResult, []map[string]string, bool, error) {
+	ctx = normalizeServiceContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return StructuredDataQueryResult{}, nil, false, err
+	}
 	if err := s.validateKnowledgeScope(req.KnowledgeBaseID, req.DocumentID); err != nil {
 		return StructuredDataQueryResult{}, nil, false, err
 	}
@@ -98,14 +107,17 @@ func (s *AppService) QueryStructuredData(req model.ChatCompletionRequest) (Struc
 		return StructuredDataQueryResult{}, nil, false, nil
 	}
 
-	result, sources, ok, err := s.buildStructuredDataQueryResult(req, query)
+	result, sources, ok, err := s.buildStructuredDataQueryResult(ctx, req, query)
 	if err != nil || !ok {
 		return StructuredDataQueryResult{}, nil, ok, err
+	}
+	if err := ctx.Err(); err != nil {
+		return StructuredDataQueryResult{}, nil, false, err
 	}
 	return result, sources, true, nil
 }
 
-func (s *AppService) buildStructuredDataQueryResult(req model.ChatCompletionRequest, query string) (StructuredDataQueryResult, []map[string]string, bool, error) {
+func (s *AppService) buildStructuredDataQueryResult(ctx context.Context, req model.ChatCompletionRequest, query string) (StructuredDataQueryResult, []map[string]string, bool, error) {
 	if !looksLikeStructuredDataQuery(query) {
 		return StructuredDataQueryResult{}, nil, false, nil
 	}
@@ -121,7 +133,10 @@ func (s *AppService) buildStructuredDataQueryResult(req model.ChatCompletionRequ
 
 	tables := make([]structuredTableDocument, 0, len(documents))
 	for _, document := range documents {
-		parsed, _, err := s.resolveStructuredTables(document)
+		if err := ctx.Err(); err != nil {
+			return StructuredDataQueryResult{}, nil, false, err
+		}
+		parsed, _, err := s.resolveStructuredTablesWithContext(ctx, document)
 		if err != nil {
 			return StructuredDataQueryResult{}, nil, true, err
 		}
@@ -984,7 +999,11 @@ func structuredDataSources(documents []structuredTableDocument) []map[string]str
 }
 
 func (s *AppService) retrieveStructuredDataChunks(req model.ChatCompletionRequest) ([]RetrievedChunk, bool, error) {
-	result, sources, ok, err := s.QueryStructuredData(req)
+	return s.retrieveStructuredDataChunksWithContext(context.Background(), req)
+}
+
+func (s *AppService) retrieveStructuredDataChunksWithContext(ctx context.Context, req model.ChatCompletionRequest) ([]RetrievedChunk, bool, error) {
+	result, sources, ok, err := s.QueryStructuredDataWithContext(ctx, req)
 	if err != nil || !ok {
 		return nil, ok, err
 	}

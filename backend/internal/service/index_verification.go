@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -11,6 +12,14 @@ import (
 // structured retrieval. It does not require the original path when an indexed
 // content snapshot is available.
 func (s *AppService) VerifyIndexedDocument(knowledgeBaseID, documentID string) (model.IndexedDocumentVerification, error) {
+	return s.VerifyIndexedDocumentWithContext(context.Background(), knowledgeBaseID, documentID)
+}
+
+func (s *AppService) VerifyIndexedDocumentWithContext(ctx context.Context, knowledgeBaseID, documentID string) (model.IndexedDocumentVerification, error) {
+	ctx = normalizeServiceContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return model.IndexedDocumentVerification{}, err
+	}
 	document, err := s.findDocument(knowledgeBaseID, documentID)
 	if err != nil {
 		return model.IndexedDocumentVerification{}, err
@@ -51,7 +60,10 @@ func (s *AppService) VerifyIndexedDocument(knowledgeBaseID, documentID string) (
 		addIssue("indexed_content_snapshot_missing")
 	}
 
-	content, contentSource, contentErr := s.resolveDocumentContent(document)
+	content, contentSource, contentErr := s.resolveDocumentContentWithContext(ctx, document)
+	if err := ctx.Err(); err != nil {
+		return model.IndexedDocumentVerification{}, err
+	}
 	if contentErr != nil {
 		addIssue("content_unavailable")
 		verification.ContentSource = "unavailable"
@@ -72,6 +84,9 @@ func (s *AppService) VerifyIndexedDocument(knowledgeBaseID, documentID string) (
 		addIssue(fmt.Sprintf("chunk_count_mismatch:%d:%d", document.ChunkCount, len(chunks)))
 	}
 	for _, chunk := range chunks {
+		if err := ctx.Err(); err != nil {
+			return model.IndexedDocumentVerification{}, err
+		}
 		if chunk.Kind == "structured_row" {
 			verification.StructuredRowCount++
 		}
@@ -99,7 +114,10 @@ func (s *AppService) VerifyIndexedDocument(knowledgeBaseID, documentID string) (
 	}
 
 	if isStructuredDocument(document) {
-		tables, _, tablesErr := s.resolveStructuredTables(document)
+		tables, _, tablesErr := s.resolveStructuredTablesWithContext(ctx, document)
+		if err := ctx.Err(); err != nil {
+			return model.IndexedDocumentVerification{}, err
+		}
 		if tablesErr != nil {
 			addIssue("structured_snapshot_unavailable")
 		} else {

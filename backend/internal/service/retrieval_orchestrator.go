@@ -158,12 +158,15 @@ func (o *RetrievalOrchestrator) evaluateRaw(ctx context.Context, req model.ChatC
 	}
 
 	structuredStartedAt := time.Now()
-	if chunks, ok, err := service.retrieveStructuredDataChunks(req); err != nil {
+	if chunks, ok, err := service.retrieveStructuredDataChunksWithContext(ctx, req); err != nil {
 		logRetrievalStageMetrics(req, query, "structured_retrieve", structuredStartedAt, map[string]any{
 			"status":   "error",
 			"error":    err.Error(),
 			"fallback": true,
 		})
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 	} else if ok {
 		logRetrievalStageMetrics(req, query, "structured_retrieve", structuredStartedAt, map[string]any{
 			"status":          "ok",
@@ -268,8 +271,11 @@ func (o *RetrievalOrchestrator) Debug(ctx context.Context, req model.RetrievalDe
 	var structuredErr error
 	var err error
 
-	if structuredChunks, ok, retrieveErr := service.retrieveStructuredDataChunks(chatReq); retrieveErr != nil {
+	if structuredChunks, ok, retrieveErr := service.retrieveStructuredDataChunksWithContext(ctx, chatReq); retrieveErr != nil {
 		structuredErr = retrieveErr
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return model.RetrievalDebugResponse{}, ctxErr
+		}
 	} else if ok {
 		chunks = structuredChunks
 		structuredUsed = true

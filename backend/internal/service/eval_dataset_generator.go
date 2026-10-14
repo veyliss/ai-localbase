@@ -59,11 +59,14 @@ func (s *AppService) GenerateEvalDatasetWithContext(ctx context.Context, req mod
 		if err := ctx.Err(); err != nil {
 			return model.GenerateEvalDatasetResponse{}, err
 		}
-		text, err := util.ExtractDocumentText(document.Path)
+		text, err := util.ExtractDocumentTextWithContext(ctx, document.Path)
 		if err != nil {
 			return model.GenerateEvalDatasetResponse{}, fmt.Errorf("extract document %s: %w", document.ID, err)
 		}
 		chunks := s.rag.BuildDocumentChunks(document, text)
+		if err := ctx.Err(); err != nil {
+			return model.GenerateEvalDatasetResponse{}, err
+		}
 		selected := selectEvalChunkCandidates(chunks, len(chunks))
 		if evidence, ok := selectCrossDocumentEvalEvidence(document, selected); ok {
 			crossDocumentEvidence = append(crossDocumentEvidence, evidence)

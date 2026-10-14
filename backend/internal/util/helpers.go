@@ -1,6 +1,7 @@
 package util
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -77,7 +78,11 @@ func FormatFileSize(size int64) string {
 }
 
 func ExtractContentPreview(path string) string {
-	content, err := ExtractDocumentText(path)
+	return ExtractContentPreviewWithContext(context.Background(), path)
+}
+
+func ExtractContentPreviewWithContext(ctx context.Context, path string) string {
+	content, err := ExtractDocumentTextWithContext(ctx, path)
 	if err != nil {
 		return "暂未生成摘要"
 	}

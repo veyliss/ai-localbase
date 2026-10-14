@@ -6830,9 +6830,10 @@ func chunksTotalChars(chunks []RetrievedChunk) int {
 }
 
 func logRetrievalStageMetrics(req model.ChatCompletionRequest, query, stage string, startedAt time.Time, fields map[string]any) {
+	queryChars := len([]rune(strings.TrimSpace(query)))
 	parts := []string{
 		fmt.Sprintf("stage=%s", stage),
-		fmt.Sprintf("query=%q", strings.TrimSpace(query)),
+		fmt.Sprintf("query_chars=%d", queryChars),
 		fmt.Sprintf("scope_kb=%q", strings.TrimSpace(req.KnowledgeBaseID)),
 		fmt.Sprintf("scope_doc=%q", strings.TrimSpace(req.DocumentID)),
 		fmt.Sprintf("elapsed_ms=%d", time.Since(startedAt).Milliseconds()),
@@ -6844,7 +6845,11 @@ func logRetrievalStageMetrics(req model.ChatCompletionRequest, query, stage stri
 		}
 		sort.Strings(keys)
 		for _, key := range keys {
-			parts = append(parts, fmt.Sprintf("%s=%v", key, fields[key]))
+			value := fields[key]
+			if key == "error" {
+				value = "details_redacted"
+			}
+			parts = append(parts, fmt.Sprintf("%s=%v", key, value))
 		}
 	}
 	log.Printf("retrieval_stage %s", strings.Join(parts, " "))

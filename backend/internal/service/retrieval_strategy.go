@@ -238,11 +238,7 @@ func (s *AppService) collectCandidates(ctx context.Context, knowledgeBaseIDs []s
 		if len(filenames) > 0 && len(knowledgeBaseIDs) > 0 {
 			// 使用第一个知识库和第一个文件名来查找
 			filenameDetectedDocID = s.findDocumentByFilename(knowledgeBaseIDs[0], filenames[0])
-			if filenameDetectedDocID != "" {
-				log.Printf("[filename-detection] query=%q detected_filename=%q matched_doc_id=%q", query, filenames[0], filenameDetectedDocID)
-			} else {
-				log.Printf("[filename-detection] query=%q detected_filename=%q matched_doc_id=<none>", query, filenames[0])
-			}
+			logFilenameDetection(len(filenames), filenameDetectedDocID != "")
 		}
 	}
 
@@ -1849,6 +1845,10 @@ func averageScore(chunks []RetrievedChunk) float64 {
 	return sum / float64(len(chunks))
 }
 
+func logFilenameDetection(candidates int, matched bool) {
+	log.Printf("[filename-detection] candidates=%d matched=%t", candidates, matched)
+}
+
 func logRetrievalMetrics(req model.ChatCompletionRequest, query string, params retrievalParams, candidates, selected []RetrievedChunk) {
 	docIDs := make(map[string]struct{})
 	kbIDs := make(map[string]struct{})
@@ -1864,10 +1864,11 @@ func logRetrievalMetrics(req model.ChatCompletionRequest, query string, params r
 	if len(selected) > 0 {
 		topScore = selected[0].Score
 	}
+	queryChars := len([]rune(strings.TrimSpace(query)))
 
 	log.Printf(
-		"retrieval_metrics query=%q scope_kb=%q scope_doc=%q candidate_topk=%d final_topk=%d per_doc_limit=%d candidates=%d selected=%d docs=%d knowledge_bases=%d top_score=%.4f avg_score=%.4f low_confidence=%t",
-		strings.TrimSpace(query),
+		"retrieval_metrics query_chars=%d scope_kb=%q scope_doc=%q candidate_topk=%d final_topk=%d per_doc_limit=%d candidates=%d selected=%d docs=%d knowledge_bases=%d top_score=%.4f avg_score=%.4f low_confidence=%t",
+		queryChars,
 		strings.TrimSpace(req.KnowledgeBaseID),
 		strings.TrimSpace(req.DocumentID),
 		params.candidateTopK,

@@ -112,9 +112,9 @@ Docker 自托管建议设置：
 
 生产 Compose 已配置容器自动重启、日志轮转和资源上限。后端业务进程以非 root 用户运行，首次启动会自动修正持久化数据目录的文件属主并写入迁移标记；相关资源变量见 [`DOCKER_DEPLOY.md`](DOCKER_DEPLOY.md)。如果外层还有受控 HTTPS 反向代理，请设置 `TRUST_EXTERNAL_PROXY_HEADERS=true` 并保留 `X-Forwarded-Proto` 和 `X-Forwarded-Host`；前端端口直接暴露时保持默认值 `false`。
 
-当前应用层按**单实例**设计：本地 SQLite 聊天记录、应用状态文件和内存中的 MCP Job 不支持多个后端副本共享写入。生产 Compose 默认使用已发布的固定 `v1.4.11` 镜像版本，升级或回滚时通过 `AI_LOCALBASE_IMAGE_TAG` 显式切换；本地源码修改请使用开发或本地构建编排验证，不要直接依赖 `latest`，也不要使用 `docker compose scale backend=2`。
+当前应用层按**单实例**设计：SQLite 聊天记录、MCP Job Store 和应用状态文件不支持多个后端副本共享写入。生产 Compose 默认使用已发布的固定 `v1.4.11` 镜像版本，升级或回滚时通过 `AI_LOCALBASE_IMAGE_TAG` 显式切换；本地源码修改请使用开发或本地构建编排验证，不要直接依赖 `latest`，也不要使用 `docker compose scale backend=2`。
 
-默认数据目录由 `.env` 控制，主要包括上传文件、应用状态、聊天 SQLite 数据库和 Qdrant 持久化目录。升级或迁移前建议先备份这些路径，详见 [`docs/backup-restore.md`](docs/backup-restore.md)。
+默认数据目录由 `.env` 控制，主要包括上传文件、解析后的索引内容、应用状态、聊天与 MCP Job SQLite 数据库，以及 Qdrant 持久化目录。升级或迁移前建议先备份这些路径，详见 [`docs/backup-restore.md`](docs/backup-restore.md)。
 
 Docker 重启、健康检查和外部模型/Qdrant 故障排查见 [`docs/docker-operations.md`](docs/docker-operations.md)。
 

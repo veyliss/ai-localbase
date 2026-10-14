@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "test:e2e:fixtures": "E2E_START_SERVER=true E2E_BASE_URL=http://127.0.0.1:4175 playwright test e2e/markdown-rendering.spec.ts",
+    "test:e2e:fixtures": "E2E_START_SERVER=true E2E_BASE_URL=http://127.0.0.1:4175 playwright test e2e/markdown-rendering.spec.ts e2e/knowledge-ui.spec.ts",
     "test:e2e:headed": "playwright test --headed",
     "typecheck": "tsc --noEmit"
   },

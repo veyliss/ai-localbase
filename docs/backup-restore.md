@@ -16,9 +16,12 @@
 
 - `STATE_FILE`：默认本地为 `data/app-state.json`，Docker 中通常是 `/app/data/app-state.json`。
 - `CHAT_HISTORY_FILE`：默认本地为 `data/chat-history.db`，Docker 中通常是 `/app/data/chat-history.db`。
+- `MCP_JOB_STORE_FILE`：MCP Job 状态 SQLite 文件，Docker 中默认是 `/app/data/mcp-jobs.db`。
 - `UPLOAD_DIR`：默认本地为 `data/uploads`，Docker 中通常是 `/app/data/uploads`。
-- `STAGING_DIR`：上传暂存目录，通常不需要长期备份；如果停机前存在未完成导入，可一并保留，恢复后由暂存清理流程处理。
-- Docker 默认挂载：`./backend/data:/app/data`，因此通常需要备份项目根目录下的 `backend/data`。
+- `INDEXED_CONTENT_DIR`：默认本地为 `data/indexed-content`，Docker 中通常是 `/app/data/indexed-content`；保存解析后的索引源内容，后续重建索引会用到。
+- `STAGING_DIR`：默认本地为 `data/staging`，Docker 中通常是 `/app/data/staging`；保存导入任务的暂存文件，默认有效期为 30 分钟，应用启动时和运行期间会清理过期文件。只有尝试恢复近期未完成任务时才需要一并备份。
+- Docker 默认挂载：`./backend/data:/app/data`，通常直接备份项目根目录下整个 `backend/data`，其中包括应用状态、聊天记录、MCP Job Store、上传文件、解析后内容和暂存目录。
+- 如果通过 `.env` 将上述目录或文件改到 `/app/data` 以外，必须额外备份自定义路径；仅备份 `backend/data` 不再完整。
 
 ### Qdrant 数据
 
@@ -54,12 +57,14 @@ docker compose -f docker-compose.prod.yml stop qdrant
 ## 建议恢复顺序
 
 1. 恢复 `.env`，确认端口、认证、数据路径、Qdrant 配置和模型服务地址正确。
-2. 恢复应用数据目录到 `UPLOAD_DIR`、`STATE_FILE`、`CHAT_HISTORY_FILE` 对应位置。
+2. 恢复 `UPLOAD_DIR`、`INDEXED_CONTENT_DIR`、`STATE_FILE`、`CHAT_HISTORY_FILE` 和 `MCP_JOB_STORE_FILE` 对应数据；如需恢复未完成导入任务，再恢复对应的 `STAGING_DIR`。
 3. 恢复 Qdrant 数据到 `QDRANT_STORAGE_PATH` 或 Docker 命名 volume。
-4. 确认文件权限允许后端容器读写 `STATE_FILE`、`CHAT_HISTORY_FILE` 和 `UPLOAD_DIR`。
+4. 确认文件权限允许后端容器读写 `STATE_FILE`、两个 SQLite 文件、`UPLOAD_DIR`、`INDEXED_CONTENT_DIR`，以及（如已恢复）`STAGING_DIR`。
 5. 先启动 Qdrant，确认 `/health` 正常。
 6. 再启动后端和前端。
 7. 打开 Settings 和知识库页面，确认模型配置、知识库列表、文档列表和检索正常。
+
+恢复生产 Compose 的命名 volume 时，先确认 Compose 项目名及实际 volume 名称，再将归档恢复到对应 volume。**不要使用 `docker compose down -v` 或删除 volume**；这会永久删除 Qdrant 数据。
 
 Docker Compose 示例：
 
@@ -75,7 +80,10 @@ docker compose -f docker-compose.prod.yml up -d backend frontend
 - `.env` 不应提交到仓库；真实密码、Token、API Key 应放在服务器环境或密码管理器里。
 - `STATE_FILE` 会保存认证用户、session、API Key 哈希和知识库状态。API Key 明文只会在创建时展示一次，备份不会恢复明文 Token。
 - `CHAT_HISTORY_FILE` 是 SQLite 文件，必须先停止后端再备份；如果旁边存在同名的 `-wal` 或 `-shm` 文件，应与主数据库一起处理，不能只复制主数据库文件后继续使用旧的 WAL 文件。
+- `MCP_JOB_STORE_FILE` 也是 SQLite 文件，应在后端停止后与其 `-wal`、`-shm` sidecar 一起备份；MCP Job Store 与 `STAGING_DIR`、上传文件需来自同一恢复时间点，避免恢复出引用不存在输入文件的任务。
 - `UPLOAD_DIR` 存放用户上传原始文件，可能包含敏感内容。
+- `INDEXED_CONTENT_DIR` 保存解析后的文档内容；丢失时可能无法基于已有解析快照重建索引。
+- `STAGING_DIR` 只在尝试恢复近期未完成导入任务时需要保留；暂存文件默认 30 分钟过期，超过期限或缺少暂存文件时，任务可能需要重新上传。
 - Qdrant 数据包含文档向量和 payload，迁移时应按同等敏感级别处理。
 
 ---
@@ -95,6 +103,9 @@ docker compose -f docker-compose.prod.yml up -d backend frontend
 - `.env`
 - `backend/data/app-state.json` 或自定义 `STATE_FILE`
 - `backend/data/chat-history.db` 或自定义 `CHAT_HISTORY_FILE`
+- `backend/data/mcp-jobs.db` 或自定义 `MCP_JOB_STORE_FILE`
 - `backend/data/uploads` 或自定义 `UPLOAD_DIR`
+- `backend/data/indexed-content` 或自定义 `INDEXED_CONTENT_DIR`
+- `backend/data/staging` 或自定义 `STAGING_DIR`（有未完成任务时）
 - `qdrant_storage` 目录或 Docker 命名 volume `qdrant_storage`
 - 当前版本号、Embedding 模型、`QDRANT_VECTOR_SIZE`、`QDRANT_COLLECTION_PREFIX`

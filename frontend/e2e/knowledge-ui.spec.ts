@@ -134,6 +134,22 @@ const installKnowledgeApiMocks = async (page: Page) => {
 }
 
 test.describe('隔离知识库工作区回归', () => {
+  test('上传目录菜单会打开带目录选择属性的文件选择器', async ({ page }) => {
+    const unexpectedRequests = await installKnowledgeApiMocks(page)
+    await page.goto('/')
+    await expect(page.getByRole('button', { name: '聊天' })).toBeVisible()
+    await page.locator('.app-rail-nav').getByRole('button', { name: '知识库' }).click()
+    await expect(page.locator('.knowledge-workspace-page')).toBeVisible()
+
+    await page.getByRole('button', { name: '上传' }).click()
+    const chooserPromise = page.waitForEvent('filechooser')
+    await page.getByRole('menuitem', { name: '上传目录' }).click()
+    const chooser = await chooserPromise
+
+    expect(await chooser.element().getAttribute('webkitdirectory')).not.toBeNull()
+    expect(unexpectedRequests).toEqual([])
+  })
+
   test('知识库切换保持文档作用域，健康视图展示维度诊断', async ({ page }) => {
     const unexpectedRequests = await installKnowledgeApiMocks(page)
     await page.goto('/')

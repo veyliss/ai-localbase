@@ -69,7 +69,13 @@ const loginIfRequired = async (page: Page, testInfo: TestInfo) => {
 const createTemporaryKnowledgeBase = async (page: Page) => {
   const name = `E2E 临时知识库 ${Date.now()}`
   await page.locator('.app-rail-nav').getByRole('button', { name: '知识库', exact: true }).click()
-  await page.locator('.kb-header').getByRole('button', { name: '新建知识库', exact: true }).click()
+  const railCreateButton = page.locator('.kb-rail').getByRole('button', { name: '新建知识库', exact: true })
+  if (await railCreateButton.isVisible().catch(() => false)) {
+    await railCreateButton.click()
+  } else {
+    await page.locator('.kb-switcher-trigger').click()
+    await page.getByRole('menuitem', { name: '新建知识库' }).click()
+  }
   await expect(page.getByRole('dialog', { name: '新建知识库' })).toBeVisible()
   await page.locator('#kb-name-input').fill(name)
   await page.getByRole('dialog', { name: '新建知识库' }).getByRole('button', { name: '创建知识库' }).click()

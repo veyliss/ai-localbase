@@ -494,10 +494,13 @@ func normalizeExtractedTextWithContext(ctx context.Context, text string) (string
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 
+	if strings.Count(text, "\n")+1 > maxNormalizedLines {
+		return "", ErrDocumentParseLimit
+	}
 	lines := strings.Split(text, "\n")
 
 	// 统计每行出现次数，过滤高频重复行（水印）
-	lineCount := make(map[string]int, len(lines))
+	lineCount := make(map[string]int)
 	for index, line := range lines {
 		if index%512 == 0 {
 			if err := ctx.Err(); err != nil {

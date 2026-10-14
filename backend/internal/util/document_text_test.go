@@ -83,6 +83,14 @@ func TestSemanticChunkMinSize(t *testing.T) {
 	}
 }
 
+func TestNormalizeExtractedTextRejectsExcessiveLineCount(t *testing.T) {
+	text := strings.Repeat("\n", maxNormalizedLines)
+
+	if _, err := normalizeExtractedTextWithContext(t.Context(), text); err != ErrDocumentParseLimit {
+		t.Fatalf("expected parse limit error, got %v", err)
+	}
+}
+
 func TestExtractDocumentTextFromCSV(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sample.csv")

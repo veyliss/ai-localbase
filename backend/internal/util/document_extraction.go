@@ -15,6 +15,7 @@ import (
 const (
 	maxDocumentInputBytes = 128 << 20
 	maxDocumentTextBytes  = 32 << 20
+	maxNormalizedLines    = 200_000
 	maxStructuredRows     = 100_000
 	maxStructuredCells    = 500_000
 	maxStructuredBytes    = 32 << 20

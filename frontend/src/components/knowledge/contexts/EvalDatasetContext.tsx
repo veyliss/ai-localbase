@@ -66,11 +66,11 @@ interface EvalDatasetContextValue {
   // Eval Candidate
   savingEvalCandidate: boolean
   evalCandidateSaveMessage: string
+  evalCandidateSaveError: boolean
   saveEvalCandidate: (
     knowledgeBaseId: string,
     documentId: string | null,
-    query: string,
-    groundTruth: string
+    item: EvalGroundTruthCase,
   ) => Promise<void>
 }
 
@@ -86,9 +86,17 @@ export const useEvalDataset = () => {
 
 interface EvalDatasetProviderProps {
   children: ReactNode
+  onAddEvalDatasetCandidate: (
+    knowledgeBaseId: string,
+    documentId: string | null,
+    item: EvalGroundTruthCase,
+  ) => Promise<EvalDatasetSummary>
 }
 
-export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({ children }) => {
+export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({
+  children,
+  onAddEvalDatasetCandidate,
+}) => {
   // Generate Dataset
   const [generatingKnowledgeBaseId, setGeneratingKnowledgeBaseId] = useState<string | null>(null)
 
@@ -115,6 +123,7 @@ export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({ childr
   // Eval Candidate
   const [savingEvalCandidate, setSavingEvalCandidate] = useState(false)
   const [evalCandidateSaveMessage, setEvalCandidateSaveMessage] = useState('')
+  const [evalCandidateSaveError, setEvalCandidateSaveError] = useState(false)
 
   // Generate Dataset
   const generateEvalDataset = useCallback(async (knowledgeBaseId: string) => {
@@ -269,29 +278,25 @@ export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({ childr
 
   // Save Eval Candidate
   const saveEvalCandidate = useCallback(async (
-    _knowledgeBaseId: string,
-    _documentId: string | null,
-    _query: string,
-    _groundTruth: string
+    knowledgeBaseId: string,
+    documentId: string | null,
+    item: EvalGroundTruthCase,
   ) => {
     setSavingEvalCandidate(true)
     setEvalCandidateSaveMessage('')
+    setEvalCandidateSaveError(false)
 
     try {
-      // Implementation would call an API to save the candidate
-      // For now, just simulate success
-      setEvalCandidateSaveMessage('评测候选已保存')
-
-      // Auto-clear message after 3 seconds
-      setTimeout(() => {
-        setEvalCandidateSaveMessage('')
-      }, 3000)
+      await onAddEvalDatasetCandidate(knowledgeBaseId, documentId, item)
+      setEvalCandidateSaveMessage('已保存到待审核评测集')
+      void loadEvalDatasets(knowledgeBaseId)
     } catch (err) {
       setEvalCandidateSaveMessage(err instanceof Error ? err.message : '保存失败')
+      setEvalCandidateSaveError(true)
     } finally {
       setSavingEvalCandidate(false)
     }
-  }, [])
+  }, [loadEvalDatasets, onAddEvalDatasetCandidate])
 
   // Memoize context value
   const value = useMemo<EvalDatasetContextValue>(
@@ -323,6 +328,7 @@ export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({ childr
 
       savingEvalCandidate,
       evalCandidateSaveMessage,
+      evalCandidateSaveError,
       saveEvalCandidate,
     }),
     [
@@ -348,6 +354,7 @@ export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({ childr
       runEvalDataset,
       savingEvalCandidate,
       evalCandidateSaveMessage,
+      evalCandidateSaveError,
       saveEvalCandidate,
     ]
   )

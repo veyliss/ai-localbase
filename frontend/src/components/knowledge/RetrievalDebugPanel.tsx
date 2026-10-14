@@ -12,6 +12,7 @@ interface RetrievalDebugPanelProps {
   loading: boolean
   savingEvalCandidate: boolean
   evalCandidateSaveMessage: string
+  evalCandidateSaveError: boolean
   onQueryChange: (value: string) => void
   onSearchModeChange: (value: RetrievalSearchMode) => void
   onRun: () => void
@@ -126,6 +127,7 @@ const RetrievalDebugPanel: React.FC<RetrievalDebugPanelProps> = ({
   loading,
   savingEvalCandidate,
   evalCandidateSaveMessage,
+  evalCandidateSaveError,
   onQueryChange,
   onSearchModeChange,
   onRun,
@@ -261,7 +263,11 @@ const RetrievalDebugPanel: React.FC<RetrievalDebugPanelProps> = ({
             <div>
               <strong>可沉淀为评估样本</strong>
               <p>当前问题置信度较低，建议加入待审核评估集并人工复核答案证据。</p>
-              {evalCandidateSaveMessage && <span>{evalCandidateSaveMessage}</span>}
+              {evalCandidateSaveMessage && (
+                <span aria-live="polite" role={evalCandidateSaveError ? 'alert' : 'status'}>
+                  {evalCandidateSaveMessage}
+                </span>
+              )}
             </div>
             <div className="kb-retrieval-eval-actions">
               <button disabled={savingEvalCandidate} onClick={onAddEvalCandidate} type="button">

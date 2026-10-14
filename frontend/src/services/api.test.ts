@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
+  addEvalDatasetCandidate,
   extractErrorMessage,
   normalizeConversation,
   normalizeKnowledgeBase,
@@ -129,6 +130,59 @@ describe('extractErrorMessage', () => {
     await expect(extractErrorMessage(response)).resolves.toBe(
       'uploaded file is too large, max size is 25.0 MiB',
     )
+  })
+})
+
+describe('addEvalDatasetCandidate', () => {
+  it('persists the complete candidate and its review scope', async () => {
+    const candidate = {
+      id: 'candidate-1',
+      question: 'What is the document about?',
+      answer: 'A short evidence-based summary.',
+      answer_snippets: ['Evidence from the selected source.'],
+      source_documents: [{
+        knowledge_base_id: 'kb-1',
+        document_id: 'doc-1',
+        chunk_id: 'chunk-1',
+      }],
+      answer_type: 'retrieval-debug-candidate',
+      difficulty: 'hard',
+      review_status: 'pending',
+      disabled: true,
+      notes: 'Review before use.',
+    }
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+      dataset: {
+        id: 'eval-1',
+        name: 'Review candidates',
+        kind: 'review',
+        knowledgeBaseId: 'kb-1',
+        documentId: 'doc-1',
+        count: 1,
+        documentCount: 1,
+        createdAt: '2026-10-14T00:00:00Z',
+      },
+      item: candidate,
+      created: true,
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    try {
+      const response = await addEvalDatasetCandidate('kb-1', 'doc-1', candidate)
+      const [url, init] = fetchMock.mock.calls[0]
+
+      expect(url).toBe('/api/eval/datasets/review-candidates')
+      expect(init?.method).toBe('POST')
+      expect(JSON.parse(String(init?.body))).toEqual({
+        knowledgeBaseId: 'kb-1',
+        documentId: 'doc-1',
+        item: candidate,
+      })
+      expect(response.item).toEqual(candidate)
+      expect(response.created).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 

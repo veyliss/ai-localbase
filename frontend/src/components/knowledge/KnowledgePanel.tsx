@@ -297,9 +297,13 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
   }
 
   const handleAddRetrievalEvalCandidate = async (knowledgeBaseId: string) => {
-    if (!healthContext.retrievalDebugResult?.evalCandidate) return
-    const { question, answer } = healthContext.retrievalDebugResult.evalCandidate
-    await evalContext.saveEvalCandidate(knowledgeBaseId, selectedDocumentId, question, answer)
+    const result = healthContext.retrievalDebugResult
+    if (!result?.evalCandidate) return
+    await evalContext.saveEvalCandidate(
+      result.knowledgeBaseId || knowledgeBaseId,
+      result.documentId ?? selectedDocumentId,
+      result.evalCandidate,
+    )
   }
 
   const registerDirectoryInput = (knowledgeBaseId: string, element: HTMLInputElement | null) => {

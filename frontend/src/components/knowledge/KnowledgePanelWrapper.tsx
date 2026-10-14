@@ -87,7 +87,7 @@ const KnowledgePanelWrapper: React.FC<KnowledgePanelWrapperProps> = (props) => {
       initialCollapsed={props.collapsedKnowledgeBases}
     >
       <DocumentProvider>
-        <EvalDatasetProvider>
+        <EvalDatasetProvider onAddEvalDatasetCandidate={props.onAddEvalDatasetCandidate}>
           <HealthProvider>
             <KnowledgePanel {...props} />
           </HealthProvider>

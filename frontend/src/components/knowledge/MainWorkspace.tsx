@@ -282,6 +282,7 @@ const MainWorkspace: React.FC<MainWorkspaceProps> = ({
                 loading={retrievalDebugKnowledgeBaseId === knowledgeBaseId}
                 savingEvalCandidate={evalContext.savingEvalCandidate}
                 evalCandidateSaveMessage={evalContext.evalCandidateSaveMessage}
+                evalCandidateSaveError={evalContext.evalCandidateSaveError}
                 onQueryChange={onSetRetrievalQuery}
                 onSearchModeChange={onSetRetrievalSearchMode}
                 onRun={onRunRetrievalDebug}

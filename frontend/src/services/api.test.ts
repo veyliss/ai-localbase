@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   addEvalDatasetCandidate,
+  debugKnowledgeBaseRetrieval,
   extractErrorMessage,
   normalizeConversation,
   normalizeKnowledgeBase,
@@ -180,6 +181,32 @@ describe('addEvalDatasetCandidate', () => {
       })
       expect(response.item).toEqual(candidate)
       expect(response.created).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('debugKnowledgeBaseRetrieval', () => {
+  it('forwards an abort signal to the retrieval request', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    const controller = new AbortController()
+    vi.stubGlobal('fetch', fetchMock)
+
+    try {
+      await debugKnowledgeBaseRetrieval('kb-1', 'query', 'doc-1', 'hybrid', controller.signal)
+      const [, init] = fetchMock.mock.calls[0]
+
+      expect(init?.signal).toBe(controller.signal)
+      expect(init?.method).toBe('POST')
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        query: 'query',
+        documentId: 'doc-1',
+        searchMode: 'hybrid',
+      })
     } finally {
       vi.unstubAllGlobals()
     }

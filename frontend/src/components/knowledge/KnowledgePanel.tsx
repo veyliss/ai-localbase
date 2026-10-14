@@ -155,7 +155,7 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
     }
   }, [open, selectedKnowledgeBaseId, selectedKnowledgeBase, onSelectKnowledgeBase])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     clearRetrievalDebug()
   }, [selectedKnowledgeBaseId, selectedDocumentId, clearRetrievalDebug])
 

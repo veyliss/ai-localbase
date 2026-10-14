@@ -1156,6 +1156,7 @@ export const debugKnowledgeBaseRetrieval = async (
   query: string,
   documentId?: string | null,
   searchMode: RetrievalSearchMode = 'auto',
+  signal?: AbortSignal,
 ): Promise<RetrievalDebugResponse> => (
   requestJson<RetrievalDebugResponse>(
     `/api/knowledge-bases/${knowledgeBaseId}/retrieval/debug`,
@@ -1165,7 +1166,7 @@ export const debugKnowledgeBaseRetrieval = async (
       topK: 12,
       searchMode,
       verbose: true,
-    }, { method: 'POST' }),
+    }, { method: 'POST', signal }),
   )
 )
 

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, useMemo, useRef, type ReactNode } from 'react'
+import React, { createContext, useContext, useState, useCallback, useMemo, useRef, useEffect, type ReactNode } from 'react'
 import type {
   IndexedDocumentVerification,
   KnowledgeBaseHealthResponse,
@@ -86,12 +86,43 @@ export const HealthProvider: React.FC<HealthProviderProps> = ({ children }) => {
   const indexVerificationRequestIdRef = useRef(0)
 
   // Retrieval Debug
-  const [retrievalQuery, setRetrievalQuery] = useState('')
-  const [retrievalSearchMode, setRetrievalSearchMode] = useState<RetrievalSearchMode>('auto')
+  const [retrievalQuery, setRetrievalQueryState] = useState('')
+  const [retrievalSearchMode, setRetrievalSearchModeState] = useState<RetrievalSearchMode>('auto')
   const [retrievalDebugKnowledgeBaseId, setRetrievalDebugKnowledgeBaseId] = useState<string | null>(null)
   const [retrievalDebugResult, setRetrievalDebugResult] = useState<RetrievalDebugResponse | null>(null)
   const [retrievalDebugError, setRetrievalDebugError] = useState('')
   const [retrievalDebugLoading, setRetrievalDebugLoading] = useState(false)
+  const retrievalQueryRef = useRef('')
+  const retrievalSearchModeRef = useRef<RetrievalSearchMode>('auto')
+  const retrievalDebugRequestIdRef = useRef(0)
+  const retrievalDebugAbortRef = useRef<AbortController | null>(null)
+
+  const invalidateRetrievalDebug = useCallback(() => {
+    retrievalDebugRequestIdRef.current += 1
+    retrievalDebugAbortRef.current?.abort()
+    retrievalDebugAbortRef.current = null
+    setRetrievalDebugResult(null)
+    setRetrievalDebugError('')
+    setRetrievalDebugKnowledgeBaseId(null)
+    setRetrievalDebugLoading(false)
+  }, [])
+
+  const setRetrievalQuery = useCallback((query: string) => {
+    if (retrievalQueryRef.current !== query) invalidateRetrievalDebug()
+    retrievalQueryRef.current = query
+    setRetrievalQueryState(query)
+  }, [invalidateRetrievalDebug])
+
+  const setRetrievalSearchMode = useCallback((mode: RetrievalSearchMode) => {
+    if (retrievalSearchModeRef.current !== mode) invalidateRetrievalDebug()
+    retrievalSearchModeRef.current = mode
+    setRetrievalSearchModeState(mode)
+  }, [invalidateRetrievalDebug])
+
+  useEffect(() => () => {
+    retrievalDebugRequestIdRef.current += 1
+    retrievalDebugAbortRef.current?.abort()
+  }, [])
 
   // Fetch Health
   const fetchHealth = useCallback(async (knowledgeBaseId: string) => {
@@ -160,11 +191,15 @@ export const HealthProvider: React.FC<HealthProviderProps> = ({ children }) => {
     knowledgeBaseId: string,
     documentId: string | null = null
   ) => {
+    invalidateRetrievalDebug()
     if (!retrievalQuery.trim()) {
       setRetrievalDebugError('请输入查询内容')
       return
     }
 
+    const requestId = retrievalDebugRequestIdRef.current
+    const abortController = new AbortController()
+    retrievalDebugAbortRef.current = abortController
     setRetrievalDebugLoading(true)
     setRetrievalDebugError('')
     setRetrievalDebugKnowledgeBaseId(knowledgeBaseId)
@@ -174,24 +209,40 @@ export const HealthProvider: React.FC<HealthProviderProps> = ({ children }) => {
         knowledgeBaseId,
         retrievalQuery,
         documentId,
-        retrievalSearchMode
+        retrievalSearchMode,
+        abortController.signal,
       )
 
-      setRetrievalDebugResult(result)
+      if (requestId !== retrievalDebugRequestIdRef.current) return
+      if (
+        (result.knowledgeBaseId && result.knowledgeBaseId !== knowledgeBaseId) ||
+        (result.documentId !== undefined && (result.documentId || null) !== documentId)
+      ) {
+        throw new Error('检索响应范围与当前请求不一致，请重试')
+      }
+      setRetrievalDebugResult({
+        ...result,
+        knowledgeBaseId,
+        documentId: result.documentId ?? documentId ?? undefined,
+      })
     } catch (err) {
-      setRetrievalDebugError(await getErrorMessage(err, '检索调试失败'))
+      if (requestId !== retrievalDebugRequestIdRef.current) return
+      const message = await getErrorMessage(err, '检索调试失败')
+      if (requestId !== retrievalDebugRequestIdRef.current) return
+      setRetrievalDebugError(message)
       setRetrievalDebugResult(null)
     } finally {
-      setRetrievalDebugLoading(false)
-      setRetrievalDebugKnowledgeBaseId(null)
+      if (requestId === retrievalDebugRequestIdRef.current) {
+        retrievalDebugAbortRef.current = null
+        setRetrievalDebugLoading(false)
+        setRetrievalDebugKnowledgeBaseId(null)
+      }
     }
-  }, [retrievalQuery, retrievalSearchMode])
+  }, [invalidateRetrievalDebug, retrievalQuery, retrievalSearchMode])
 
   const clearRetrievalDebug = useCallback(() => {
-    setRetrievalDebugResult(null)
-    setRetrievalDebugError('')
-    setRetrievalDebugKnowledgeBaseId(null)
-  }, [])
+    invalidateRetrievalDebug()
+  }, [invalidateRetrievalDebug])
 
   // Memoize context value
   const value = useMemo<HealthContextValue>(

@@ -229,13 +229,21 @@ func TestIndexDocumentPersistsFirstIndexLifecycle(t *testing.T) {
 	if indexed.Status != "indexed" || strings.TrimSpace(indexed.IndexFence) == "" || indexed.IndexRunID == "" {
 		t.Fatalf("expected committed first index, got %+v", indexed)
 	}
+	expectedFingerprint := embeddingConfigFingerprint(model.EmbeddingModelConfig{
+		Provider: "ollama",
+		BaseURL:  embeddingServer.URL,
+		Model:    "test-embedding",
+	}, 768)
+	if indexed.EmbeddingFingerprint != expectedFingerprint {
+		t.Fatalf("expected committed index embedding fingerprint %q, got %q", expectedFingerprint, indexed.EmbeddingFingerprint)
+	}
 
 	reloaded := NewAppService(nil, store, nil, config)
 	document, err := reloaded.findDocument(kbID, indexed.ID)
 	if err != nil {
 		t.Fatalf("load indexed document after restart: %v", err)
 	}
-	if document.Status != "indexed" || document.IndexFence != indexed.IndexFence || document.IndexOperationFence != "" || document.IndexOperationOwner != "" || document.IndexOperationAttempt != 0 {
+	if document.Status != "indexed" || document.IndexFence != indexed.IndexFence || document.EmbeddingFingerprint != expectedFingerprint || document.IndexOperationFence != "" || document.IndexOperationOwner != "" || document.IndexOperationAttempt != 0 {
 		t.Fatalf("expected durable committed document without active marker, got %+v", document)
 	}
 	if len(reloaded.ListKnowledgeBases()[0].IndexHistory) != 1 || reloaded.ListKnowledgeBases()[0].IndexHistory[0].Status != "succeeded" {

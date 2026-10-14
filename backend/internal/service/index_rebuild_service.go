@@ -231,15 +231,21 @@ func reindexDocumentWithConfig(ctx context.Context, s *AppService, cfg model.App
 		document.IndexError = ""
 		document.IndexErrorCode = ""
 		document.IndexVersion = currentIndexVersion
+		document.EmbeddingFingerprint = embeddingConfigFingerprint(model.EmbeddingModelConfig{
+			Provider: strings.TrimSpace(cfg.Embedding.Provider),
+			BaseURL:  strings.TrimSpace(cfg.Embedding.BaseURL),
+			Model:    strings.TrimSpace(cfg.Embedding.Model),
+		}, s.qdrantVectorSize())
 		return document, generation, nil
 	}
 
-	vectors, err := s.rag.EmbedTexts(ctx, model.EmbeddingModelConfig{
+	embeddingConfig := model.EmbeddingModelConfig{
 		Provider: strings.TrimSpace(cfg.Embedding.Provider),
 		BaseURL:  strings.TrimSpace(cfg.Embedding.BaseURL),
 		Model:    strings.TrimSpace(cfg.Embedding.Model),
 		APIKey:   strings.TrimSpace(cfg.Embedding.APIKey),
-	}, chunkTexts(chunks), s.qdrantVectorSize())
+	}
+	vectors, err := s.rag.EmbedTexts(ctx, embeddingConfig, chunkTexts(chunks), s.qdrantVectorSize())
 	if err != nil {
 		return model.Document{}, generation, err
 	}
@@ -262,5 +268,6 @@ func reindexDocumentWithConfig(ctx context.Context, s *AppService, cfg model.App
 	document.IndexError = ""
 	document.IndexErrorCode = ""
 	document.IndexVersion = currentIndexVersion
+	document.EmbeddingFingerprint = embeddingConfigFingerprint(embeddingConfig, s.qdrantVectorSize())
 	return document, generation, nil
 }

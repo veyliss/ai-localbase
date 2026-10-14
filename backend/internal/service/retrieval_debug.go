@@ -22,6 +22,10 @@ func (s *AppService) debugRetrieveVerboseWithContext(ctx context.Context, req mo
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	req.Embedding = s.resolveEmbeddingConfig(req)
+	if err := s.validateEmbeddingCompatibility(req, knowledgeBaseIDs); err != nil {
+		return nil, nil, nil, err
+	}
 
 	params := s.resolveRetrievalParams(req)
 	useHybrid := s.shouldUseHybridSearch(req)

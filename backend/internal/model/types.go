@@ -302,6 +302,7 @@ type Document struct {
 	IndexedContentAvailable bool   `json:"indexedContentAvailable,omitempty"`
 	IndexedContentChars     int    `json:"indexedContentChars,omitempty"`
 	IndexedTablesCount      int    `json:"indexedTablesCount,omitempty"`
+	EmbeddingFingerprint    string `json:"-"`
 	IndexFence              string `json:"-"`
 	// IndexOperationFence identifies the generation currently being built.
 	// These fields are persisted for recovery but hidden from API callers.
@@ -419,6 +420,7 @@ type KnowledgeBaseDocumentHealth struct {
 	StructuredRowCount   int    `json:"structuredRowCount"`
 	RawContentChars      int    `json:"rawContentChars"`
 	RawContentAvailable  bool   `json:"rawContentAvailable"`
+	EmbeddingIndexStatus string `json:"embeddingIndexStatus,omitempty"`
 	NeedsReindex         bool   `json:"needsReindex"`
 	Recommendation       string `json:"recommendation,omitempty"`
 }

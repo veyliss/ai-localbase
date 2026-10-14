@@ -4700,6 +4700,10 @@ func (s *AppService) buildKnowledgeBaseDocumentHealth(document model.Document, v
 		VectorCountStatus:    vectorHealth.Status,
 		VectorCountSource:    vectorHealth.Source,
 		VectorCountErrorCode: vectorHealth.ErrorCode,
+		EmbeddingIndexStatus: embeddingIndexCompatibilityStatus(
+			document,
+			embeddingConfigFingerprint(s.currentEmbeddingConfig(), s.qdrantVectorSize()),
+		),
 	}
 
 	content, _, err := s.resolveDocumentContent(document)
@@ -4723,6 +4727,14 @@ func (s *AppService) buildKnowledgeBaseDocumentHealth(document model.Document, v
 	}
 
 	item.NeedsReindex = documentNeedsReindex(document, item)
+	switch item.EmbeddingIndexStatus {
+	case embeddingIndexStatusUnverified:
+		item.NeedsReindex = true
+		item.Recommendation = strings.TrimSpace(item.Recommendation + " Embedding 索引来源未记录，无法确认与当前模型兼容；请重建索引。")
+	case embeddingIndexStatusMismatch:
+		item.NeedsReindex = true
+		item.Recommendation = strings.TrimSpace(item.Recommendation + " Embedding 配置与当前索引不一致；请重建索引后再进行语义检索。")
+	}
 	if item.Recommendation == "" {
 		item.Recommendation = documentHealthRecommendation(document, item)
 	}
@@ -5850,6 +5862,10 @@ func (s *AppService) retrieveRelevantChunksWithContext(ctx context.Context, req 
 	}
 	if len(knowledgeBaseIDs) == 0 {
 		return nil, nil
+	}
+	req.Embedding = s.resolveEmbeddingConfig(req)
+	if err := s.validateEmbeddingCompatibility(req, knowledgeBaseIDs); err != nil {
+		return nil, err
 	}
 	cacheScope := s.retrievalCacheScope(req, knowledgeBaseIDs)
 

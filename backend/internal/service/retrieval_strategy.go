@@ -531,6 +531,10 @@ func firstNonEmpty(values ...string) string {
 }
 
 func (s *AppService) collectCandidatesForQueries(ctx context.Context, knowledgeBaseIDs []string, req model.ChatCompletionRequest, queryVector []float64, queries []string, candidateTopK int, useHybrid bool, originalQuery string) ([]RetrievedChunk, error) {
+	req.Embedding = s.resolveEmbeddingConfig(req)
+	if err := s.validateEmbeddingCompatibility(req, knowledgeBaseIDs); err != nil {
+		return nil, err
+	}
 	baseQuery := strings.TrimSpace(originalQuery)
 	if baseQuery == "" {
 		baseQuery = latestUserMessage(req.Messages)

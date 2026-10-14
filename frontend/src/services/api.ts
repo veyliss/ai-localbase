@@ -286,6 +286,7 @@ export interface KnowledgeBaseDocumentHealth {
   structuredRowCount: number
   rawContentChars: number
   rawContentAvailable: boolean
+  embeddingIndexStatus?: 'compatible' | 'unverified' | 'mismatch' | 'not_applicable' | string
   needsReindex: boolean
   recommendation?: string
 }

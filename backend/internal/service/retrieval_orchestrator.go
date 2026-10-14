@@ -180,6 +180,17 @@ func (o *RetrievalOrchestrator) evaluateRaw(ctx context.Context, req model.ChatC
 		})
 		return nil, nil
 	}
+	knowledgeBaseIDs, err := service.resolveRetrievalKnowledgeBaseIDs(req)
+	if err != nil {
+		return nil, err
+	}
+	if len(knowledgeBaseIDs) == 0 {
+		return nil, nil
+	}
+	req.Embedding = service.resolveEmbeddingConfig(req)
+	if err := service.validateEmbeddingCompatibility(req, knowledgeBaseIDs); err != nil {
+		return nil, err
+	}
 
 	var queryVector []float64
 	embeddingStartedAt := time.Now()

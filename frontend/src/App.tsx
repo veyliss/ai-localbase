@@ -1445,27 +1445,20 @@ function AppContent() {
   }, [])
 
   const handleReindexDocument = async (knowledgeBaseId: string, documentId: string) => {
-    try {
-      const updatedDocument = await reindexKnowledgeBaseDocument(knowledgeBaseId, documentId)
-      setKnowledgeBases((prev) =>
-        prev.map((knowledgeBase) =>
-          knowledgeBase.id === knowledgeBaseId
-            ? {
-                ...knowledgeBase,
-                documents: knowledgeBase.documents.map((document) =>
-                  document.id === documentId ? updatedDocument : document,
-                ),
-              }
-            : knowledgeBase,
-        ),
-      )
-      return updatedDocument
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : '重建索引失败，请稍后重试。'
-      window.alert(`重建索引失败：${message}`)
-      throw error
-    }
+    const updatedDocument = await reindexKnowledgeBaseDocument(knowledgeBaseId, documentId)
+    setKnowledgeBases((prev) =>
+      prev.map((knowledgeBase) =>
+        knowledgeBase.id === knowledgeBaseId
+          ? {
+              ...knowledgeBase,
+              documents: knowledgeBase.documents.map((document) =>
+                document.id === documentId ? updatedDocument : document,
+              ),
+            }
+          : knowledgeBase,
+      ),
+    )
+    return updatedDocument
   }
 
   const handleDebugRetrieval = async (

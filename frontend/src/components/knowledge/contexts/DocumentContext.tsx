@@ -1,10 +1,9 @@
 import React, { createContext, useContext, useState, useCallback, useMemo, useRef, type ReactNode } from 'react'
-import type { DirectoryUploadTask } from '../../../App'
+import type { DirectoryUploadTask, DocumentItem } from '../../../App'
 import type { DocumentDetailResponse } from '../../../services/api'
 import {
   deleteKnowledgeBaseDocument,
   fetchKnowledgeBaseDocumentDetail,
-  reindexKnowledgeBaseDocument,
   stageUpload,
   batchIndexDocuments,
   extractErrorMessage,
@@ -64,6 +63,7 @@ export const useDocument = () => {
 
 interface DocumentProviderProps {
   children: ReactNode
+  onReindexDocument: (knowledgeBaseId: string, documentId: string) => Promise<DocumentItem>
   onDocumentsChange?: (knowledgeBaseId: string) => void
 }
 
@@ -89,6 +89,7 @@ const createEmptyDirectoryUploadTask = (): DirectoryUploadTask => ({
 
 export const DocumentProvider: React.FC<DocumentProviderProps> = ({
   children,
+  onReindexDocument,
   onDocumentsChange,
 }) => {
   // Selection
@@ -154,7 +155,7 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
     setReindexError('')
 
     try {
-      await reindexKnowledgeBaseDocument(knowledgeBaseId, documentId)
+      await onReindexDocument(knowledgeBaseId, documentId)
 
       // Refresh document detail if it's currently open
       if (documentDetail?.document.id === documentId) {
@@ -168,7 +169,7 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
     } finally {
       setReindexingDocumentId(null)
     }
-  }, [documentDetail, documentDetailFocusChunkId, openDocumentDetail, onDocumentsChange])
+  }, [documentDetail, documentDetailFocusChunkId, onReindexDocument, openDocumentDetail, onDocumentsChange])
 
   const removeDocument = useCallback(async (
     knowledgeBaseId: string,

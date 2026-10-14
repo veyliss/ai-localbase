@@ -4,7 +4,7 @@ import { KnowledgeBaseProvider } from './contexts/KnowledgeBaseContext'
 import { EvalDatasetProvider } from './contexts/EvalDatasetContext'
 import { HealthProvider } from './contexts/HealthContext'
 import KnowledgePanel from './KnowledgePanel'
-import type { CitationNavigationTarget, DirectoryUploadTask, KnowledgeBase } from '../../App'
+import type { CitationNavigationTarget, DirectoryUploadTask, DocumentItem, KnowledgeBase } from '../../App'
 import type {
   DocumentDetailResponse,
   EvalDatasetDetail,
@@ -67,7 +67,7 @@ interface KnowledgePanelWrapperProps {
     documentId: string,
     focusChunkId?: string,
   ) => Promise<DocumentDetailResponse>
-  onReindexDocument: (knowledgeBaseId: string, documentId: string) => Promise<any>
+  onReindexDocument: (knowledgeBaseId: string, documentId: string) => Promise<DocumentItem>
   onDebugRetrieval: (
     knowledgeBaseId: string,
     query: string,
@@ -86,7 +86,7 @@ const KnowledgePanelWrapper: React.FC<KnowledgePanelWrapperProps> = (props) => {
       initialSelectedId={props.selectedKnowledgeBaseId}
       initialCollapsed={props.collapsedKnowledgeBases}
     >
-      <DocumentProvider>
+      <DocumentProvider onReindexDocument={props.onReindexDocument}>
         <EvalDatasetProvider onAddEvalDatasetCandidate={props.onAddEvalDatasetCandidate}>
           <HealthProvider>
             <KnowledgePanel {...props} />

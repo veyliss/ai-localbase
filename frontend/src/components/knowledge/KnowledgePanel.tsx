@@ -173,6 +173,8 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
         document.status,
         document.chunkCount ?? 0,
         document.indexedAt ?? '',
+        document.indexRunId ?? '',
+        document.indexVersion ?? 0,
         document.indexError ?? '',
       ].join(':'))
       .join('|')
@@ -272,7 +274,6 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
 
   const handleReindexDocument = async (knowledgeBaseId: string, documentId: string) => {
     await docContext.reindexDocument(knowledgeBaseId, documentId)
-    await fetchHealth(knowledgeBaseId)
   }
 
   const handleRunRetrievalDebug = async (knowledgeBaseId: string) => {

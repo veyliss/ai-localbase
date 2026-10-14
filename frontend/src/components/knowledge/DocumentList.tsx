@@ -3,8 +3,8 @@ import type { DocumentItem } from '../../App'
 import type { KnowledgeBaseDocumentHealth } from '../../services/api'
 import AppIcon, { type AppIconName } from '../common/AppIcon'
 import { DOCUMENTS_PER_PAGE, getDocumentPage } from './documentListPagination'
-import DocumentScopePicker from './DocumentScopePicker'
-import { documentStatusLabel, vectorCountLabel } from './knowledgeLabels'
+import { documentNeedsAttention } from './documentNeedsAttention'
+import { documentStatusLabel } from './knowledgeLabels'
 
 interface DocumentListProps {
   documents: DocumentItem[]
@@ -12,6 +12,7 @@ interface DocumentListProps {
   selectedDocumentId: string | null
   documentDetailLoadingId: string | null
   reindexingDocumentId: string | null
+  attentionOnly: boolean
   onSelectDocument: (documentId: string | null) => void
   onOpenDocumentDetail: (documentId: string) => void
   onReindexDocument: (documentId: string) => void
@@ -33,12 +34,20 @@ const documentIconKind = (name: string) => {
   return 'text'
 }
 
+const rowDateLabel = (value: string) => {
+  const date = new Date(value)
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${month}-${day}`
+}
+
 const DocumentList: React.FC<DocumentListProps> = ({
   documents,
   healthDocuments = [],
   selectedDocumentId,
   documentDetailLoadingId,
   reindexingDocumentId,
+  attentionOnly,
   onSelectDocument,
   onOpenDocumentDetail,
   onReindexDocument,
@@ -95,12 +104,14 @@ const DocumentList: React.FC<DocumentListProps> = ({
 
   const filteredAndSortedDocuments = useMemo(() => {
     const query = deferredSearchQuery.trim().toLowerCase()
-    const filtered = query
-      ? documents.filter((document) => (
-        document.name.toLowerCase().includes(query) ||
-        document.contentPreview?.toLowerCase().includes(query)
-      ))
-      : documents
+    const filtered = documents.filter((document) => {
+      if (attentionOnly && !documentNeedsAttention(document, healthByDocumentId.get(document.id))) {
+        return false
+      }
+      if (!query) return true
+      return document.name.toLowerCase().includes(query)
+        || Boolean(document.contentPreview?.toLowerCase().includes(query))
+    })
 
     return [...filtered].sort((a, b) => {
       let comparison = 0
@@ -111,7 +122,7 @@ const DocumentList: React.FC<DocumentListProps> = ({
       }
       return sortOrder === 'asc' ? comparison : -comparison
     })
-  }, [deferredSearchQuery, documents, sortField, sortOrder])
+  }, [attentionOnly, deferredSearchQuery, documents, healthByDocumentId, sortField, sortOrder])
 
   const documentPage = useMemo(
     () => getDocumentPage(filteredAndSortedDocuments, currentPage),
@@ -123,7 +134,7 @@ const DocumentList: React.FC<DocumentListProps> = ({
 
   useEffect(() => {
     setCurrentPage(1)
-  }, [deferredSearchQuery, documentIdsKey, sortField, sortOrder])
+  }, [attentionOnly, deferredSearchQuery, documentIdsKey, sortField, sortOrder])
 
   useEffect(() => {
     if (currentPage > pageCount) setCurrentPage(pageCount)
@@ -168,18 +179,6 @@ const DocumentList: React.FC<DocumentListProps> = ({
 
   return (
     <section className="kb-docs-panel">
-      <div className="kb-panel-section-head">
-        <div className="kb-panel-section-heading">
-          <span className="kb-panel-section-icon" aria-hidden="true">
-            <AppIcon name="file" size={16} />
-          </span>
-          <div>
-            <h3>文档</h3>
-            <p>{documents.length} 份文档 · 管理资料、索引状态和检索范围</p>
-          </div>
-        </div>
-      </div>
-
       <div className="kb-document-controls">
         <div className="kb-docs-search-wrapper">
           <AppIcon name="search" size={16} />
@@ -192,12 +191,6 @@ const DocumentList: React.FC<DocumentListProps> = ({
             value={searchQuery}
           />
         </div>
-
-        <DocumentScopePicker
-          documents={documents}
-          onSelectDocument={onSelectDocument}
-          selectedDocumentId={selectedDocumentId}
-        />
 
         <label className="kb-document-select kb-document-select--sort">
           <span>排序</span>
@@ -242,6 +235,18 @@ const DocumentList: React.FC<DocumentListProps> = ({
       )}
 
       <div className="kb-docs">
+        {filteredAndSortedDocuments.length > 0 && (
+          <div aria-hidden="true" className="kb-doc-head">
+            <span />
+            <span />
+            <span>名称</span>
+            <span>索引</span>
+            <span>片段</span>
+            <span>大小</span>
+            <span>更新</span>
+            <span />
+          </div>
+        )}
         {filteredAndSortedDocuments.length === 0 ? (
           <div className="kb-docs-empty">
             <AppIcon name={searchQuery ? 'search' : 'file'} size={22} />
@@ -251,7 +256,14 @@ const DocumentList: React.FC<DocumentListProps> = ({
         ) : pageDocuments.map((document) => {
           const badge = documentStatusLabel(document.status)
           const health = healthByDocumentId.get(document.id)
-          const needsReindex = Boolean(health?.needsReindex || document.status === 'failed')
+          const needsReindex = documentNeedsAttention(document, health)
+          const issue = document.indexError ? `索引失败：${document.indexError}` : health?.recommendation ?? ''
+          const canReindex = needsReindex && document.status !== 'processing'
+          const statusText = document.status === 'processing' || document.status === 'failed'
+            ? badge.text
+            : needsReindex
+              ? '需重建'
+              : badge.text
           const isSelected = selectedIds.has(document.id)
           const menuOpen = actionMenuId === document.id
           const confirmingDelete = deleteConfirmId === document.id
@@ -270,45 +282,37 @@ const DocumentList: React.FC<DocumentListProps> = ({
                 />
               </label>
 
-              <div className="kb-doc-file-icon" data-kind={documentIconKind(document.name)}>
-                <AppIcon name={documentIconName(document.name)} size={18} />
-              </div>
+              <span className="kb-doc-file-icon" data-kind={documentIconKind(document.name)}>
+                <AppIcon name={documentIconName(document.name)} size={17} />
+              </span>
 
-              <button className="kb-doc-main" onClick={() => onSelectDocument(document.id)} type="button">
-                <div className="kb-doc-top">
-                  <span className="kb-doc-name">{document.name}</span>
-                  <span className="kb-doc-badge" style={{ color: badge.color, background: badge.bg }}>
-                    {badge.text}
-                  </span>
-                </div>
-                {document.contentPreview && <p className="kb-doc-preview">{document.contentPreview}</p>}
-                <div className="kb-doc-health-row">
-                  <span>{health?.rawContentAvailable ? '原文可用' : '原文缺失'}</span>
-                  <span>{health
-                    ? vectorCountLabel(health.vectorCount, health.vectorCountSource) === '未启用'
-                      ? '未启用向量'
-                      : `${vectorCountLabel(health.vectorCount, health.vectorCountSource)} 向量`
-                    : '未确认向量'}</span>
-                  {typeof health?.structuredRowCount === 'number' && health.structuredRowCount > 0 && (
-                    <span>{health.structuredRowCount} 数据行</span>
-                  )}
-                  {needsReindex && <span className="kb-doc-health-warning">需要处理</span>}
-                </div>
-                {(document.indexError || health?.recommendation) && (
-                  <p className="kb-doc-issue">
-                    {document.indexError ? `索引失败：${document.indexError}` : health?.recommendation}
-                  </p>
-                )}
+              <button
+                className="kb-doc-main"
+                onClick={() => onSelectDocument(document.id)}
+                title={document.name}
+                type="button"
+              >
+                <span className="kb-doc-name">{document.name}</span>
+                {issue && <span className="kb-doc-issue">{issue}</span>}
               </button>
 
-              <div className="kb-doc-side-meta">
-                <strong>{document.sizeLabel}</strong>
-                <span>{document.chunkCount ?? 0} chunks</span>
-                <span>{new Date(document.uploadedAt).toLocaleDateString('zh-CN')}</span>
-              </div>
+              <span className="kb-doc-status" title={issue || badge.text}>
+                <span
+                  aria-hidden="true"
+                  className="kb-health-dot"
+                  style={{ background: canReindex ? 'var(--color-warning)' : badge.color }}
+                />
+                {statusText}
+              </span>
+
+              <span className="kb-doc-num">{document.chunkCount ?? 0}</span>
+              <span className="kb-doc-num">{document.sizeLabel}</span>
+              <span className="kb-doc-num kb-doc-num--date" title={new Date(document.uploadedAt).toLocaleString('zh-CN')}>
+                {rowDateLabel(document.uploadedAt)}
+              </span>
 
               <div className="kb-doc-actions" data-document-actions={document.id}>
-                {needsReindex && (
+                {canReindex && (
                   <button
                     aria-label={`重新解析并重建 ${document.name}`}
                     className="kb-doc-attention-action"

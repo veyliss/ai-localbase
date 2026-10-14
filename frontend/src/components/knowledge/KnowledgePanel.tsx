@@ -21,10 +21,13 @@ import DocumentDetailDialog from './DocumentDetailDialog'
 import EvalDatasetDialog from './EvalDatasetDialog'
 import KnowledgeIcon from './KnowledgeIcon'
 import KnowledgeBaseRail from './KnowledgeBaseRail'
-import WorkspaceHero from './WorkspaceHero'
+import KnowledgeBaseSwitcher from './KnowledgeBaseSwitcher'
+import UploadMenuButton from './UploadMenuButton'
+import WorkspaceStatusBand from './WorkspaceStatusBand'
 import MainWorkspace from './MainWorkspace'
 import ConfirmDialog from '../common/ConfirmDialog'
 import UploadDropZone from '../common/UploadDropZone'
+import { documentNeedsAttention } from './documentNeedsAttention'
 import { useDocument } from './contexts/DocumentContext'
 import { useEvalDataset } from './contexts/EvalDatasetContext'
 import { useHealth } from './contexts/HealthContext'
@@ -124,7 +127,7 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
   const [newName, setNewName] = useState('')
   const [newDescription, setNewDescription] = useState('')
   const [newTags, setNewTags] = useState('')
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
+  const [attentionOnly, setAttentionOnly] = useState(false)
   const [showUploadTaskDetails, setShowUploadTaskDetails] = useState(false)
   const [showFailedItems, setShowFailedItems] = useState(false)
   const [showSkippedItems, setShowSkippedItems] = useState(false)
@@ -149,6 +152,17 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
   )
   const activeKnowledgeBaseId = selectedKnowledgeBase?.id ?? null
 
+  const attentionCount = useMemo(() => {
+    if (!selectedKnowledgeBase) return 0
+    const healthByDocumentId = new Map(
+      (healthContext.healthByKnowledgeBase[selectedKnowledgeBase.id]?.documents ?? [])
+        .map((item) => [item.documentId, item]),
+    )
+    return selectedKnowledgeBase.documents.filter((document) => (
+      documentNeedsAttention(document, healthByDocumentId.get(document.id))
+    )).length
+  }, [healthContext.healthByKnowledgeBase, selectedKnowledgeBase])
+
   useEffect(() => {
     if (open && !selectedKnowledgeBaseId && selectedKnowledgeBase) {
       onSelectKnowledgeBase(selectedKnowledgeBase.id)
@@ -158,6 +172,10 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
   useLayoutEffect(() => {
     clearRetrievalDebug()
   }, [selectedKnowledgeBaseId, selectedDocumentId, clearRetrievalDebug])
+
+  useEffect(() => {
+    setAttentionOnly(false)
+  }, [selectedKnowledgeBaseId])
 
   useEffect(() => {
     if (!open || !activeKnowledgeBaseId) return
@@ -380,44 +398,38 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
 
   if (!open) return null
 
-  const totalDocuments = knowledgeBases.reduce((sum, knowledgeBase) => sum + knowledgeBase.documents.length, 0)
   const activeHealth = activeKnowledgeBaseId ? healthContext.healthByKnowledgeBase[activeKnowledgeBaseId] : undefined
 
   return (
     <>
       {open && (
-        <section className="knowledge-workspace-page app-workspace" aria-labelledby="knowledge-panel-title">
-          <header className="workspace-page-header kb-header">
-            <div className="kb-header-left">
-              <div>
-                <span className="workspace-page-kicker">本地资料工作区</span>
-                <h2 className="kb-header-title" id="knowledge-panel-title">知识库</h2>
-                <p className="kb-header-sub" id="knowledge-panel-description">
-                  {knowledgeBases.length} 个知识库 · {totalDocuments} 份文档
-                </p>
-              </div>
-            </div>
-            <div className="kb-header-actions">
-              <button
-                className="kb-create-btn"
-                onClick={handleOpenCreate}
-                type="button"
-                aria-label="新建知识库"
-                title="新建知识库"
-              >
-                <KnowledgeIcon name="plus" />
-                <span>新建知识库</span>
-              </button>
-              <button
-                className="workspace-page-back"
-                onClick={onClose}
-                type="button"
-                aria-label="返回聊天"
-                title="返回聊天"
-              >
-                <AppIcon name="chevronLeft" size={20} />
-              </button>
-            </div>
+        <section className="knowledge-workspace-page app-workspace" aria-label="知识库工作区">
+          <header className="kb-topbar">
+            <KnowledgeBaseSwitcher
+              healthByKnowledgeBase={healthContext.healthByKnowledgeBase}
+              knowledgeBases={knowledgeBases}
+              onCreate={handleOpenCreate}
+              onDeleteKnowledgeBase={onDeleteKnowledgeBase}
+              onSelectKnowledgeBase={onSelectKnowledgeBase}
+              selectedKnowledgeBaseId={activeKnowledgeBaseId}
+            />
+            <div className="kb-topbar-spacer" />
+            {activeKnowledgeBaseId && (
+              <UploadMenuButton
+                onUploadDirectory={(event) => handleDirectoryChange(activeKnowledgeBaseId, event)}
+                onUploadFiles={(event) => handleFileChange(activeKnowledgeBaseId, event)}
+                registerDirectoryInput={(element) => registerDirectoryInput(activeKnowledgeBaseId, element)}
+              />
+            )}
+            <button
+              className="workspace-page-back"
+              onClick={onClose}
+              type="button"
+              aria-label="返回聊天"
+              title="返回聊天"
+            >
+              <AppIcon name="chevronLeft" size={20} />
+            </button>
           </header>
 
           {knowledgeBases.length === 0 ? (
@@ -438,27 +450,26 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
           ) : (
             <div className="kb-workbench">
               <KnowledgeBaseRail
-                knowledgeBases={knowledgeBases}
-                selectedKnowledgeBaseId={activeKnowledgeBaseId}
                 healthByKnowledgeBase={healthContext.healthByKnowledgeBase}
-                deleteConfirmId={deleteConfirmId}
-                onSelectKnowledgeBase={onSelectKnowledgeBase}
-                onDeleteKnowledgeBase={onDeleteKnowledgeBase}
-                onSetDeleteConfirmId={setDeleteConfirmId}
+                knowledgeBases={knowledgeBases}
                 onCreate={handleOpenCreate}
+                onDeleteKnowledgeBase={onDeleteKnowledgeBase}
+                onSelectKnowledgeBase={onSelectKnowledgeBase}
+                selectedKnowledgeBaseId={activeKnowledgeBaseId}
               />
 
               <main className="kb-workspace">
                 <UploadDropZone onFilesSelected={(files) => onUploadFiles(activeKnowledgeBaseId!, files)}>
                 {selectedKnowledgeBase && activeKnowledgeBaseId ? (
                   <>
-                    <WorkspaceHero
-                      knowledgeBase={selectedKnowledgeBase}
+                    <WorkspaceStatusBand
+                      attentionActive={attentionOnly}
+                      attentionCount={attentionCount}
                       health={activeHealth}
-                      selectedScopeLabel={selectedScopeLabel}
-                      onUploadFiles={(e) => handleFileChange(activeKnowledgeBaseId, e)}
-                      onUploadDirectory={(e) => handleDirectoryChange(activeKnowledgeBaseId, e)}
-                      registerDirectoryInput={(el) => registerDirectoryInput(activeKnowledgeBaseId, el)}
+                      knowledgeBase={selectedKnowledgeBase}
+                      onSelectDocument={(documentId) => onSelectDocument(activeKnowledgeBaseId, documentId)}
+                      onToggleAttention={() => setAttentionOnly((current) => !current)}
+                      selectedDocumentId={selectedDocumentId}
                     />
 
                     <MainWorkspace
@@ -486,6 +497,7 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
                       retrievalDebugError={healthContext.retrievalDebugError}
                       retrievalDebugKnowledgeBaseId={healthContext.retrievalDebugKnowledgeBaseId}
                       generatingEvalDataset={evalContext.generatingKnowledgeBaseId === activeKnowledgeBaseId}
+                      attentionOnly={attentionOnly}
                       onToggleUploadTaskDetails={() => setShowUploadTaskDetails(prev => !prev)}
                       onToggleFailedItems={() => setShowFailedItems(prev => !prev)}
                       onToggleSkippedItems={() => setShowSkippedItems(prev => !prev)}

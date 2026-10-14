@@ -379,7 +379,6 @@ select:disabled {
 .settings-section-head h3,
 .kb-panel-section-head h3,
 .kb-workspace-title h3,
-.kb-rail-head h3,
 .knowledge-panel-header h3 {
   color: var(--text-primary);
   letter-spacing: 0;
@@ -391,8 +390,7 @@ select:disabled {
 .confirm-body,
 .settings-section-head p,
 .kb-panel-section-head p,
-.kb-workspace-title p,
-.kb-rail-head p {
+.kb-workspace-title p {
   color: var(--text-secondary);
 }
 
@@ -474,12 +472,6 @@ select:disabled {
   background: var(--surface-secondary);
 }
 
-.kb-rail-head {
-  border-bottom-color: var(--border-color);
-  background: rgba(255, 255, 255, 0.74);
-}
-
-.kb-rail-create,
 .kb-rail-item,
 .kb-workspace .kb-health-panel,
 .kb-workspace .kb-retrieval-debug,
@@ -844,9 +836,6 @@ select:disabled {
 }
 
 /* Knowledge rail */
-.kb-rail-head {
-  background: var(--glass-bg) !important;
-}
 
 /* 检索模式 */
 .kb-retrieval-mode {

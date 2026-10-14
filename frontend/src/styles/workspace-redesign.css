@@ -131,7 +131,7 @@ body,
 }
 
 .app-rail-button.active {
-  background: var(--color-sidebar-accent);
+  background: color-mix(in srgb, var(--color-primary-soft) 68%, transparent);
   color: var(--color-primary-active);
 }
 
@@ -2033,7 +2033,7 @@ body,
 }
 
 .settings-nav-item.active {
-  background: var(--color-primary-soft);
+  background: color-mix(in srgb, var(--color-primary-soft) 68%, transparent);
   color: var(--color-primary-active);
   box-shadow: inset 3px 0 0 var(--color-primary);
 }
@@ -2457,13 +2457,6 @@ body,
   background: var(--surface-secondary);
 }
 
-.knowledge-workspace-page .kb-rail-head {
-  min-height: 72px;
-  padding: 18px 14px 10px 16px;
-  border-bottom: 0;
-  background: transparent;
-}
-
 .knowledge-workspace-page .kb-rail-list {
   padding: 6px 8px 18px;
 }
@@ -2485,22 +2478,27 @@ body,
   box-shadow: inset 3px 0 0 var(--color-primary);
 }
 
-.knowledge-workspace-page .kb-workspace {
+.knowledge-workspace-page .kb-workspace,
+.knowledge-workspace-page .kb-workbench {
   min-width: 0;
   min-height: 0;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.knowledge-workspace-page .kb-workspace {
   overflow-y: auto;
   padding: 28px clamp(24px, 3vw, 42px) 48px;
   background: var(--surface-primary);
 }
 
-.knowledge-workspace-page .kb-workspace-hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) max-content;
-  gap: 24px;
-  align-items: start;
-  padding: 0 0 24px;
-  border-bottom: 1px solid var(--border-color);
-  background: transparent;
+.knowledge-workspace-page .kb-workspace::-webkit-scrollbar,
+.knowledge-workspace-page .kb-workbench::-webkit-scrollbar {
+  display: none;
+}
+
+.knowledge-workspace-page .kb-workspace-overview {
+  min-height: 86px;
 }
 
 .knowledge-workspace-page .kb-workspace-kicker {
@@ -2509,15 +2507,60 @@ body,
 }
 
 .knowledge-workspace-page .kb-workspace-title h3 {
+  min-width: 0;
+  overflow: hidden;
   font-size: 21px;
   font-weight: 710;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .knowledge-workspace-page .kb-workspace-title p {
+  min-height: 1.45em;
+  overflow: hidden;
   max-width: 640px;
   margin-top: 6px;
   color: var(--text-secondary);
   font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledge-workspace-page .kb-workspace-title-row {
+  min-width: 0;
+  min-height: 30px;
+  flex-wrap: nowrap;
+}
+
+.knowledge-workspace-page .kb-workspace-title-row h3 {
+  flex: 1 1 auto;
+  line-height: 1.35;
+}
+
+.knowledge-workspace-page .kb-workspace-health {
+  flex: 0 0 auto;
+  min-height: 22px;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+
+.knowledge-workspace-page .kb-workspace-tags {
+  display: flex;
+  min-height: 22px;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  gap: 5px;
+  margin-top: 8px;
+  overflow: hidden;
+}
+
+.knowledge-workspace-page .kb-workspace-tag {
+  min-width: 0;
+  max-width: 180px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .knowledge-workspace-page .kb-workspace-metrics {
@@ -4208,7 +4251,7 @@ body,
 
 .knowledge-workspace-page .kb-workspace-tags {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 5px;
   margin-top: 8px;
 }
@@ -4672,60 +4715,6 @@ body,
   background: color-mix(in srgb, var(--surface-secondary) 84%, var(--surface-primary));
 }
 
-.knowledge-workspace-page .kb-rail-head {
-  min-height: 82px;
-  margin: 0 -14px 12px;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.knowledge-workspace-page .kb-rail-heading {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 10px;
-}
-
-.knowledge-workspace-page .kb-rail-heading-icon {
-  display: inline-flex;
-  width: 34px;
-  height: 34px;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  background: var(--surface-primary);
-  color: var(--color-primary-active);
-  box-shadow: var(--shadow-sm);
-}
-
-.knowledge-workspace-page .kb-rail-head h3 {
-  font-size: 14px;
-  font-weight: 710;
-}
-
-.knowledge-workspace-page .kb-rail-head p {
-  margin-top: 2px;
-  font-size: 10px;
-}
-
-.knowledge-workspace-page .kb-rail-create {
-  width: 34px;
-  height: 34px;
-  flex: 0 0 auto;
-  border-color: transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-secondary);
-}
-
-.knowledge-workspace-page .kb-rail-create:hover {
-  border-color: var(--border-color);
-  background: var(--surface-primary);
-  color: var(--color-primary-active);
-}
-
 .knowledge-workspace-page .kb-rail-list {
   display: grid;
   align-content: start;
@@ -4821,12 +4810,6 @@ body,
 .knowledge-workspace-page .kb-workspace > .upload-drop-zone {
   width: min(100%, 1180px);
   margin: 0 auto;
-}
-
-.knowledge-workspace-page .kb-workspace-hero {
-  gap: 28px;
-  padding-bottom: 24px;
-  border-bottom-color: var(--border-subtle);
 }
 
 .knowledge-workspace-page .kb-workspace-title-row {
@@ -5124,10 +5107,6 @@ body,
     display: none;
   }
 
-  .knowledge-workspace-page .kb-rail-head {
-    display: none;
-  }
-
   .knowledge-workspace-page .kb-rail-list {
     display: flex;
     gap: 6px;
@@ -5135,15 +5114,14 @@ body,
   }
 
   .knowledge-workspace-page .kb-rail-item {
+    width: 180px;
     min-width: 180px;
+    max-width: 180px;
+    flex: 0 0 180px;
   }
 
   .knowledge-workspace-page .kb-workspace {
     overflow: visible;
-  }
-
-  .knowledge-workspace-page .kb-workspace-hero {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .knowledge-workspace-page .kb-workspace-metrics {
@@ -6108,4 +6086,1363 @@ body,
   .knowledge-workspace-page .kb-health-verification-item button {
     justify-content: center;
   }
+}
+
+/* Composition pass: quieter surfaces and fewer floating containers */
+.chat-area,
+.settings-workspace,
+.knowledge-workspace-page {
+  background: var(--bg-app);
+}
+
+.chat-topbar,
+.settings-main-header,
+.knowledge-workspace-page .kb-header {
+  background: var(--surface-primary);
+}
+
+.settings-layout,
+.settings-main {
+  background: var(--bg-app);
+}
+
+.settings-sidebar {
+  background: color-mix(in srgb, var(--bg-app) 88%, var(--surface-primary));
+}
+
+.settings-overview-summary,
+.settings-overview-section,
+.settings-form-section,
+.settings-preset-section,
+.settings-setting-section,
+.settings-security-overview-panel,
+.settings-test-row {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-overview-summary {
+  border-top: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.settings-overview-section,
+.settings-form-section,
+.settings-preset-section,
+.settings-setting-section,
+.settings-security-overview-panel,
+.settings-test-row {
+  border-top: 1px solid var(--border-color);
+}
+
+.settings-config-panel,
+.settings-access-content,
+.settings-security-content {
+  gap: 0;
+}
+
+.settings-form-section,
+.settings-preset-section,
+.settings-setting-section,
+.settings-security-overview-panel,
+.settings-test-row {
+  padding-top: 24px;
+  padding-bottom: 24px;
+}
+
+.knowledge-workspace-page .kb-workspace-metrics,
+.knowledge-workspace-page .kb-workspace-surface,
+.knowledge-workspace-page .kb-evaluation-shell {
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.knowledge-workspace-page .kb-workspace-metrics {
+  border-top: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.knowledge-workspace-page .kb-workspace-surface,
+.knowledge-workspace-page .kb-evaluation-shell {
+  border-right: 0;
+  border-left: 0;
+}
+
+.knowledge-workspace-page .kb-panel-section-head,
+.knowledge-workspace-page .kb-document-controls,
+.knowledge-workspace-page .kb-document-pagination {
+  padding-right: 0;
+  padding-left: 0;
+}
+
+.knowledge-workspace-page .kb-doc-item {
+  padding-right: 0;
+  padding-left: 0;
+}
+
+.prompt-chip {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--surface-secondary) 82%, transparent);
+}
+
+.prompt-chip:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--surface-secondary);
+}
+
+.chat-area .message-citations {
+  border-right: 0;
+  border-left: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.chat-area .message-citations summary {
+  padding-right: 0;
+  padding-left: 0;
+}
+
+.chat-area .message-citation-support {
+  margin-right: 0;
+  margin-left: 0;
+  background: color-mix(in srgb, var(--color-info-light) 62%, transparent);
+}
+
+.chat-area .message-citation-list {
+  gap: 0;
+  padding-right: 0;
+  padding-left: 0;
+}
+
+.chat-area .message-citation {
+  padding-right: 0;
+  padding-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-left: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.chat-area .message-citation + .message-citation {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.chat-area .message-citation-head span {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+.chat-area .message-citation-head button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+}
+
+/* Workspace structure: inset desktop shells and clearer content rails */
+@media (min-width: 769px) {
+  .settings-workspace.app-workspace,
+  .knowledge-workspace-page.app-workspace {
+    inset: 20px 24px 20px calc(var(--app-rail-width) + 20px);
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    box-shadow: 0 8px 28px color-mix(in srgb, var(--text-primary) 6%, transparent);
+  }
+
+  .settings-content-scroll {
+    padding: 26px clamp(24px, 4vw, 48px) 36px;
+  }
+
+  .settings-content-scroll > .settings-tab-content,
+  .settings-tab-content.settings-models-page,
+  .settings-tab-content.settings-retrieval-page {
+    width: min(100%, 900px);
+    max-width: 900px;
+  }
+
+  .knowledge-workspace-page .kb-header {
+    min-height: 72px;
+    padding: 12px 24px;
+  }
+
+  .knowledge-workspace-page .kb-header-title {
+    font-size: 20px;
+  }
+
+  .knowledge-workspace-page .kb-workspace {
+    padding: 24px clamp(24px, 3vw, 44px) 36px;
+  }
+
+  .knowledge-workspace-page .kb-workspace > .upload-drop-zone {
+    width: min(100%, 1080px);
+  }
+}
+
+@media (max-width: 768px) {
+  .settings-workspace.app-workspace {
+    inset: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .knowledge-workspace-page.app-workspace {
+    inset: 0 0 64px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .knowledge-workspace-page .kb-header {
+    min-height: 64px;
+    padding: 10px 14px;
+  }
+
+  .knowledge-workspace-page .kb-workspace {
+    padding-top: 16px;
+  }
+
+  .knowledge-workspace-page .kb-rail-item {
+    width: 160px;
+    min-width: 160px;
+    max-width: 160px;
+    flex-basis: 160px;
+  }
+}
+
+/* Knowledge workspace desktop composition: compact rail, open work surface. */
+@media (min-width: 901px) {
+  .knowledge-workspace-page .kb-header {
+    min-height: 68px;
+    padding: 11px 22px;
+  }
+
+  .knowledge-workspace-page .kb-header-title {
+    font-size: 19px;
+  }
+
+  .knowledge-workspace-page .kb-header-sub {
+    font-size: 11px;
+  }
+
+  .knowledge-workspace-page .kb-workbench {
+    grid-template-columns: 248px minmax(0, 1fr);
+  }
+
+  .knowledge-workspace-page .kb-rail {
+    padding: 0 12px 18px;
+  }
+
+  .knowledge-workspace-page .kb-rail-item {
+    min-height: 58px;
+  }
+
+  .knowledge-workspace-page .kb-workspace {
+    padding: 22px 32px 34px;
+  }
+
+  .knowledge-workspace-page .kb-workspace-overview {
+    display: contents;
+  }
+
+  .knowledge-workspace-page .kb-workspace-title {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .knowledge-workspace-page .kb-workspace-actions {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .knowledge-workspace-page .kb-workspace-metrics {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-top: 2px;
+    border: 0;
+    border-top: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--border-subtle);
+    background: transparent;
+  }
+
+  .knowledge-workspace-page .kb-workspace-metrics > div {
+    min-height: 56px;
+    padding: 9px 16px;
+    border-right: 1px solid var(--border-subtle);
+  }
+
+  .knowledge-workspace-page .kb-workspace-metrics > div:first-child {
+    padding-left: 0;
+  }
+
+  .knowledge-workspace-page .kb-workspace-metrics > div:last-child {
+    padding-right: 0;
+  }
+
+  .knowledge-workspace-page .kb-workspace-primary-nav {
+    margin-top: 14px;
+  }
+
+  .knowledge-workspace-page .kb-workspace-primary-nav .kb-workspace-view-tabs {
+    display: flex;
+    width: 100%;
+    min-height: 40px;
+    gap: 24px;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid var(--border-color);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .knowledge-workspace-page .kb-workspace-primary-nav .kb-workspace-view-tabs button {
+    min-height: 40px;
+    padding: 0 1px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    font-size: 12px;
+  }
+
+  .knowledge-workspace-page .kb-workspace-primary-nav .kb-workspace-view-tabs button:hover {
+    background: transparent;
+  }
+
+  .knowledge-workspace-page .kb-workspace-primary-nav .kb-workspace-view-tabs button.active {
+    border-bottom-color: var(--color-primary);
+    background: transparent;
+    color: var(--text-primary);
+    box-shadow: none;
+  }
+
+  .knowledge-workspace-page .kb-workspace-primary-panel {
+    margin-top: 12px;
+  }
+
+  .knowledge-workspace-page .kb-workspace-surface,
+  .knowledge-workspace-page .kb-evaluation-shell {
+    border: 0;
+    border-top: 1px solid var(--border-color);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .knowledge-workspace-page .kb-panel-section-head {
+    min-height: 62px;
+    padding: 13px 0;
+  }
+
+  .knowledge-workspace-page .kb-document-controls {
+    padding: 11px 0;
+    background: color-mix(in srgb, var(--surface-secondary) 48%, transparent);
+  }
+
+  .knowledge-workspace-page .kb-doc-item {
+    min-height: 84px;
+    padding: 11px 0;
+  }
+
+  .knowledge-workspace-page .kb-document-pagination {
+    padding: 8px 0;
+    background: transparent;
+  }
+}
+
+/* Knowledge workspace light-boundary pass: preserve structure without stacking lines. */
+
+.knowledge-workspace-page .kb-workspace-metrics {
+  margin-top: 18px;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+}
+
+.knowledge-workspace-page .kb-workspace-metrics > div,
+.knowledge-workspace-page .kb-workspace-metrics > div:first-child,
+.knowledge-workspace-page .kb-workspace-metrics > div:last-child {
+  border-left: 0;
+  border-right: 0;
+}
+
+.knowledge-workspace-page .kb-workspace-primary-nav {
+  margin-top: 16px;
+  padding: 0 18px;
+  border: 1px solid var(--border-color);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: var(--surface-primary);
+}
+
+.knowledge-workspace-page .kb-workspace-primary-nav .kb-workspace-view-tabs {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  gap: 20px;
+  padding: 0;
+  overflow-x: auto;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  scrollbar-width: none;
+}
+
+.knowledge-workspace-page .kb-workspace-primary-nav .kb-workspace-view-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.knowledge-workspace-page .kb-workspace-primary-nav .kb-workspace-view-tabs button {
+  min-height: 40px;
+  flex: 0 0 auto;
+  padding: 0 1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.knowledge-workspace-page .kb-workspace-primary-nav .kb-workspace-view-tabs button:hover {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.knowledge-workspace-page .kb-workspace-primary-nav .kb-workspace-view-tabs button.active {
+  border-bottom-color: var(--color-primary);
+  background: transparent;
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.knowledge-workspace-page .kb-workspace-primary-nav .kb-workspace-view-tabs {
+  border-bottom-color: var(--border-subtle);
+}
+
+.knowledge-workspace-page .kb-workspace-primary-panel {
+  margin-top: 0;
+}
+
+.knowledge-workspace-page .kb-workspace-surface,
+.knowledge-workspace-page .kb-evaluation-shell {
+  border: 1px solid var(--border-color);
+  border-top: 0;
+  border-radius: 0 0 10px 10px;
+  background: var(--surface-primary);
+  box-shadow: none;
+}
+
+.knowledge-workspace-page .kb-panel-section-head {
+  border-bottom: 0;
+}
+
+.knowledge-workspace-page .kb-document-controls {
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--surface-secondary) 42%, var(--surface-primary));
+}
+
+@media (max-width: 900px) {
+
+  .knowledge-workspace-page .kb-workspace-primary-nav {
+    padding: 0 14px;
+  }
+
+  .knowledge-workspace-page .kb-workspace-metrics {
+    border-bottom: 0;
+  }
+
+  .knowledge-workspace-page .kb-workspace-metrics > div:nth-child(-n + 2) {
+    border-bottom: 0;
+  }
+
+  .knowledge-workspace-page .kb-workspace-surface,
+  .knowledge-workspace-page .kb-evaluation-shell {
+    border-right: 1px solid var(--border-color);
+    border-left: 1px solid var(--border-color);
+    border-radius: 0 0 10px 10px;
+  }
+}
+
+@media (max-width: 640px) {
+
+  .knowledge-workspace-page .kb-workspace-primary-nav {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+}
+
+/* Knowledge workspace compact flow: one framed document surface, tighter overview. */
+.knowledge-workspace-page .kb-workspace {
+  padding: 18px clamp(20px, 2.4vw, 32px) 30px;
+  background: var(--surface-secondary);
+}
+
+.knowledge-workspace-page .kb-workspace-title h3 {
+  font-size: 20px;
+  line-height: 1.25;
+}
+
+.knowledge-workspace-page .kb-workspace-title p {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.knowledge-workspace-page .kb-workspace-overview {
+  min-height: 0;
+}
+
+.knowledge-workspace-page .kb-workspace-metrics {
+  margin-top: 14px;
+  padding-top: 11px;
+}
+
+.knowledge-workspace-page .kb-workspace-metrics > div {
+  min-height: 48px;
+  padding: 6px 14px;
+}
+
+.knowledge-workspace-page .kb-workspace-metrics .kb-workspace-metric-icon {
+  width: 28px;
+  height: 28px;
+}
+
+.knowledge-workspace-page .kb-workspace-primary-nav {
+  margin-top: 18px;
+}
+
+.knowledge-workspace-page .kb-workspace-surface,
+.knowledge-workspace-page .kb-evaluation-shell {
+  border-radius: 0 0 10px 10px;
+}
+
+.knowledge-workspace-page .kb-panel-section-head {
+  min-height: 54px;
+  padding: 11px 18px;
+}
+
+.knowledge-workspace-page .kb-panel-section-icon {
+  width: 30px;
+  height: 30px;
+}
+
+.knowledge-workspace-page .kb-document-controls {
+  gap: 9px;
+  padding: 10px 18px;
+}
+
+.knowledge-workspace-page .kb-docs-search,
+.knowledge-workspace-page .kb-document-scope-trigger,
+.knowledge-workspace-page .kb-document-select select {
+  min-height: 36px;
+}
+
+.knowledge-workspace-page .kb-doc-item {
+  min-height: 80px;
+  padding: 10px 18px;
+}
+
+.knowledge-workspace-page .kb-doc-preview {
+  margin-top: 4px;
+  line-height: 1.4;
+}
+
+.knowledge-workspace-page .kb-doc-health-row,
+.knowledge-workspace-page .kb-doc-meta {
+  margin-top: 3px;
+}
+
+.knowledge-workspace-page .kb-document-pagination {
+  min-height: 44px;
+  padding: 7px 18px;
+}
+
+@media (max-width: 900px) {
+  .knowledge-workspace-page .kb-workspace {
+    padding: 14px 14px 28px;
+  }
+
+  .knowledge-workspace-page .kb-panel-section-head,
+  .knowledge-workspace-page .kb-document-controls,
+  .knowledge-workspace-page .kb-doc-item,
+  .knowledge-workspace-page .kb-document-pagination {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+}
+
+/* ==========================================================================
+   知识库工作台 · 批 1
+   顶栏常驻 + 状态带取代 Hero + 文档列表表格化
+   ========================================================================== */
+
+/* --- 顶栏 --- */
+.knowledge-workspace-page .kb-topbar {
+  display: flex;
+  flex: 0 0 auto;
+  min-height: 56px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--surface-primary);
+}
+
+.knowledge-workspace-page .kb-topbar-spacer {
+  flex: 1 1 auto;
+}
+
+/* --- 知识库切换器 --- */
+.knowledge-workspace-page .kb-switcher {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.knowledge-workspace-page .kb-switcher-trigger {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.knowledge-workspace-page .kb-switcher-trigger:hover,
+.knowledge-workspace-page .kb-switcher-trigger[aria-expanded="true"] {
+  border-color: var(--border-color-hover);
+  background: var(--surface-muted);
+}
+
+.knowledge-workspace-page .kb-switcher-icon {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  place-items: center;
+  color: var(--color-primary);
+}
+
+.knowledge-workspace-page .kb-switcher-name {
+  overflow: hidden;
+  max-width: 280px;
+  font-size: 13px;
+  font-weight: 660;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledge-workspace-page .kb-switcher-count,
+.knowledge-workspace-page .kb-switcher-option-count,
+.knowledge-workspace-page .kb-rail-count {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.knowledge-workspace-page .kb-switcher-caret {
+  display: grid;
+  place-items: center;
+  color: var(--text-tertiary);
+}
+
+.knowledge-workspace-page .kb-switcher-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: var(--z-dropdown);
+  display: grid;
+  min-width: 300px;
+  max-height: min(58vh, 460px);
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 11px;
+  background: var(--surface-primary);
+  box-shadow: var(--shadow-lg);
+}
+
+.knowledge-workspace-page .kb-switcher-option {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 9px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.knowledge-workspace-page .kb-switcher-option:hover {
+  background: var(--color-sidebar-hover);
+}
+
+.knowledge-workspace-page .kb-switcher-option[aria-checked="true"] {
+  background: var(--color-sidebar-accent);
+}
+
+.knowledge-workspace-page .kb-switcher-option[aria-checked="true"] .kb-switcher-option-name {
+  font-weight: 660;
+}
+
+.knowledge-workspace-page .kb-switcher-option-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledge-workspace-page .kb-switcher-check {
+  display: grid;
+  place-items: center;
+  color: var(--color-primary);
+}
+
+.knowledge-workspace-page .kb-switcher-divider {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--border-subtle);
+}
+
+.knowledge-workspace-page .kb-switcher-footer {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 9px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.knowledge-workspace-page .kb-switcher-footer:hover {
+  background: var(--color-sidebar-hover);
+}
+
+.knowledge-workspace-page .kb-switcher-footer svg {
+  color: var(--color-primary);
+}
+
+.knowledge-workspace-page .kb-switcher-footer--danger {
+  color: var(--color-error);
+  font-weight: 560;
+}
+
+.knowledge-workspace-page .kb-switcher-footer--danger svg {
+  color: var(--color-error);
+}
+
+.knowledge-workspace-page .kb-switcher-delete-confirm {
+  display: grid;
+  gap: 8px;
+  padding: 9px;
+  border-radius: 8px;
+  background: var(--color-error-soft);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.knowledge-workspace-page .kb-switcher-delete-confirm > div {
+  display: flex;
+  gap: 7px;
+}
+
+.knowledge-workspace-page .kb-switcher-delete-confirm button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--surface-primary);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.knowledge-workspace-page .kb-switcher-delete-yes {
+  border-color: var(--color-error) !important;
+  background: var(--color-error) !important;
+  color: var(--text-inverse) !important;
+  font-weight: 660;
+}
+
+/* --- 健康点：替代三处彩色药丸 --- */
+.knowledge-workspace-page .kb-health-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+
+/* --- 顶栏上传入口 --- */
+.knowledge-workspace-page .kb-upload {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.knowledge-workspace-page .kb-upload-trigger {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 12px;
+  border: 1px solid var(--color-primary);
+  border-radius: 8px;
+  background: var(--color-primary);
+  color: var(--text-inverse);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 660;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.knowledge-workspace-page .kb-upload-trigger:hover,
+.knowledge-workspace-page .kb-upload-trigger[aria-expanded="true"] {
+  border-color: var(--color-primary-hover);
+  background: var(--color-primary-hover);
+}
+
+.knowledge-workspace-page .kb-upload-trigger svg:last-child {
+  width: 14px;
+  height: 14px;
+}
+
+/* --- 左侧导航降级为纯列表 --- */
+.knowledge-workspace-page .kb-rail {
+  padding: 6px 8px 14px;
+}
+
+.knowledge-workspace-page .kb-rail-label {
+  margin: 4px 0 6px;
+  padding: 0 8px;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.knowledge-workspace-page .kb-rail-list {
+  display: grid;
+  gap: 1px;
+  padding: 0;
+}
+
+.knowledge-workspace-page .kb-rail-item {
+  display: flex;
+  width: 100%;
+  min-height: 32px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.knowledge-workspace-page .kb-rail-item:hover {
+  background: var(--color-sidebar-hover);
+}
+
+.knowledge-workspace-page .kb-rail-item--active {
+  background: var(--color-sidebar-accent);
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+.knowledge-workspace-page .kb-rail-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- 状态带：取代 300px Hero --- */
+.knowledge-workspace-page .kb-status-band {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 2px;
+}
+
+.knowledge-workspace-page .kb-band-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  max-width: 300px;
+  color: var(--text-primary);
+  font-size: 14.5px;
+  font-weight: 690;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledge-workspace-page .kb-band-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledge-workspace-page .kb-band-tags {
+  margin-left: 7px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.knowledge-workspace-page .kb-band-sep {
+  width: 1px;
+  height: 18px;
+  flex: 0 0 auto;
+  background: var(--border-color);
+}
+
+.knowledge-workspace-page .kb-band-facts {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 13px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.knowledge-workspace-page .kb-band-facts b {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}
+
+.knowledge-workspace-page .kb-band-attention {
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 680;
+  cursor: pointer;
+}
+
+.knowledge-workspace-page .kb-band-attention[aria-pressed="true"] {
+  border-color: var(--color-warning);
+  background: var(--color-warning);
+  color: var(--text-inverse);
+}
+
+.knowledge-workspace-page .kb-status-band .kb-document-scope-picker {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.knowledge-workspace-page .kb-status-band .kb-document-scope-label {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.knowledge-workspace-page .kb-status-band .kb-document-scope-trigger {
+  min-height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.knowledge-workspace-page .kb-workspace-primary-nav {
+  margin-top: 12px;
+}
+
+/* --- 文档列表表格化 --- */
+.knowledge-workspace-page .kb-document-controls {
+  padding: 10px 12px;
+}
+
+.knowledge-workspace-page .kb-docs-search-wrapper {
+  max-width: 340px;
+}
+
+.knowledge-workspace-page .kb-doc-head,
+.knowledge-workspace-page .kb-doc-item {
+  display: grid;
+  grid-template-columns: 22px 26px minmax(0, 1fr) 104px 58px 76px 62px 32px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+}
+
+.knowledge-workspace-page .kb-doc-head {
+  min-height: 32px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--surface-secondary);
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+}
+
+.knowledge-workspace-page .kb-doc-item {
+  min-height: 44px;
+  padding-top: 0;
+  padding-bottom: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: var(--surface-primary);
+  box-shadow: none;
+}
+
+.knowledge-workspace-page .kb-doc-item:hover {
+  background: var(--surface-secondary);
+  box-shadow: none;
+  transform: none;
+}
+
+.knowledge-workspace-page .kb-doc-item:last-child {
+  border-bottom: 0;
+}
+
+.knowledge-workspace-page .kb-doc-item--active {
+  background: var(--color-primary-soft);
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+.knowledge-workspace-page .kb-doc-item--selected {
+  background: var(--surface-muted);
+}
+
+.knowledge-workspace-page .kb-doc-file-icon {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+.knowledge-workspace-page .kb-doc-main {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.knowledge-workspace-page .kb-doc-main:hover {
+  background: transparent;
+  transform: none;
+}
+
+.knowledge-workspace-page .kb-doc-name {
+  display: block;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 620;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledge-workspace-page .kb-doc-status {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.knowledge-workspace-page .kb-doc-num {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledge-workspace-page .kb-doc-actions {
+  position: relative;
+  justify-content: flex-end;
+}
+
+/* --- 响应式 --- */
+@media (max-width: 1180px) {
+  .knowledge-workspace-page .kb-doc-head,
+  .knowledge-workspace-page .kb-doc-item {
+    grid-template-columns: 22px 26px minmax(0, 1fr) 104px 58px 76px 32px;
+  }
+
+  .knowledge-workspace-page .kb-doc-head span:nth-child(7),
+  .knowledge-workspace-page .kb-doc-item .kb-doc-num--date {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .knowledge-workspace-page .kb-status-band {
+    flex-wrap: wrap;
+    padding: 6px 0;
+  }
+
+  .knowledge-workspace-page .kb-band-sep,
+  .knowledge-workspace-page .kb-band-desc {
+    display: none;
+  }
+
+  .knowledge-workspace-page .kb-topbar {
+    padding: 0 12px;
+  }
+}
+
+@media (max-width: 768px) {
+  .knowledge-workspace-page .kb-doc-head {
+    display: none;
+  }
+
+  .knowledge-workspace-page .kb-doc-item {
+    grid-template-columns: 22px 26px minmax(0, 1fr) auto 34px;
+  }
+
+  .knowledge-workspace-page .kb-doc-num {
+    display: none;
+  }
+
+  /* 覆盖旧的窄屏定位，保持 勾选 / 图标 / 名称 / 状态 / 操作 的顺序 */
+  .knowledge-workspace-page .kb-doc-checkbox-wrapper,
+  .knowledge-workspace-page .kb-doc-file-icon,
+  .knowledge-workspace-page .kb-doc-main,
+  .knowledge-workspace-page .kb-doc-status,
+  .knowledge-workspace-page .kb-doc-actions {
+    grid-row: 1;
+  }
+
+  .knowledge-workspace-page .kb-doc-checkbox-wrapper {
+    grid-column: 1;
+  }
+
+  .knowledge-workspace-page .kb-doc-file-icon {
+    grid-column: 2;
+  }
+
+  .knowledge-workspace-page .kb-doc-main {
+    grid-column: 3;
+  }
+
+  .knowledge-workspace-page .kb-doc-status {
+    grid-column: 4;
+  }
+
+  .knowledge-workspace-page .kb-doc-actions {
+    grid-column: 5;
+  }
+}
+
+@media (max-width: 640px) {
+  .knowledge-workspace-page .kb-status-band .kb-document-scope-label {
+    display: none;
+  }
+}
+
+/* --- 响应式入口收敛：桌面用侧栏，窄屏用顶栏切换器 --- */
+@media (min-width: 901px) {
+  .knowledge-workspace-page .kb-topbar .kb-switcher {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .knowledge-workspace-page .kb-rail {
+    display: none;
+  }
+
+  .knowledge-workspace-page .kb-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 中等桌面宽度：让状态信息有稳定的两行网格，避免控件互相挤压。 */
+@media (min-width: 901px) and (max-width: 1280px) {
+  .knowledge-workspace-page .kb-status-band {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 6px;
+    padding: 4px 0;
+  }
+
+  .knowledge-workspace-page .kb-band-name {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .knowledge-workspace-page .kb-band-desc {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .knowledge-workspace-page .kb-band-sep {
+    display: none;
+  }
+
+  .knowledge-workspace-page .kb-band-facts {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .knowledge-workspace-page .kb-status-band .kb-document-scope-picker {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+  }
+
+  .knowledge-workspace-page .kb-band-attention {
+    grid-column: 2;
+    grid-row: 3;
+    justify-self: end;
+  }
+}
+
+/* --- 桌面侧栏操作 --- */
+.knowledge-workspace-page .kb-rail-toolbar {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px 2px;
+}
+
+.knowledge-workspace-page .kb-rail-toolbar .kb-rail-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.knowledge-workspace-page .kb-rail-tool {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.knowledge-workspace-page .kb-rail-tool:hover {
+  background: var(--color-sidebar-hover);
+  color: var(--color-primary-active);
+}
+
+.knowledge-workspace-page .kb-rail-tool--danger:hover {
+  color: var(--color-error);
+}
+
+.knowledge-workspace-page .kb-rail-delete-confirm {
+  display: grid;
+  gap: 7px;
+  margin: 0 8px 6px;
+  padding: 8px;
+  border-radius: 7px;
+  background: var(--color-error-soft);
+  color: var(--text-primary);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.knowledge-workspace-page .kb-rail-delete-confirm > div {
+  display: flex;
+  gap: 6px;
+}
+
+.knowledge-workspace-page .kb-rail-delete-confirm button {
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--surface-primary);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.knowledge-workspace-page .kb-rail-delete-confirm .kb-rail-delete-yes {
+  border-color: var(--color-error);
+  background: var(--color-error);
+  color: var(--text-inverse);
+  font-weight: 650;
+}
+
+/* 异常原因保持在文档行内可见，避免只能依赖 hover title。 */
+.knowledge-workspace-page .kb-doc-main {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+}
+
+.knowledge-workspace-page .kb-doc-issue {
+  display: block;
+  overflow: hidden;
+  color: var(--color-warning);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

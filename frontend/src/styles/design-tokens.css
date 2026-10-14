@@ -11,13 +11,13 @@
   color-scheme: light;
 
   /* --- 基础背景色 (Backgrounds) --- */
-  /* 主背景采用纯白，次级背景采用高明度低饱和冷灰，提升呼吸感 */
-  --bg-primary: #ffffff;
-  --bg-secondary: #f7f9f8;
-  --bg-tertiary: #edf2f0;
-  --bg-app: #f4f7f6;
-  --bg-sidebar: #edf2f0;
-  --bg-sidebar-elevated: #ffffff;
+  /* 以柔和纸面灰为基底，降低纯白大面积铺开的刺眼感 */
+  --bg-primary: #fbfcfb;
+  --bg-secondary: #f1f5f3;
+  --bg-tertiary: #e7eeeb;
+  --bg-app: #edf2f0;
+  --bg-sidebar: #e7eeeb;
+  --bg-sidebar-elevated: #f8faf9;
 
   /* --- 文字层级 (Typography Colors) --- */
   /* 文字避免纯黑，采用深灰蓝提升阅读舒适度 */
@@ -29,19 +29,19 @@
 
   /* --- 核心品牌色 (Primary Brand Colors) --- */
   /* 高对比度、富有科技感的深空蓝，WCAG 达标 */
-  --color-primary: #0f766e;
-  --color-primary-hover: #115e59;
-  --color-primary-active: #134e4a;
-  --color-primary-light: #cce8e3;
-  --color-primary-soft: #e5f3f0;
+  --color-primary: #2b6f66;
+  --color-primary-hover: #245f57;
+  --color-primary-active: #1d504a;
+  --color-primary-light: #cfe4df;
+  --color-primary-soft: #e2efec;
 
-  --color-accent: #0f766e;
-  --color-accent-light: #cce8e3;
-  --color-accent-soft: #e5f3f0;
+  --color-accent: #2b6f66;
+  --color-accent-light: #cfe4df;
+  --color-accent-soft: #e2efec;
 
   /* 用户消息专用色 */
-  --color-user-bubble: #e1efec;
-  --color-user-bubble-text: #173f3a;
+  --color-user-bubble: #e1ece9;
+  --color-user-bubble-text: #24463f;
 
   /* --- 语义反馈色 (Semantic Colors) --- */
   /* 色彩校准，降低刺眼感，提升识别度 */
@@ -68,15 +68,15 @@
 
   /* --- 物理材质与边框 (Materials & Borders) --- */
   /* 使用带透明度的边框适配不同的背景切换 */
-  --border-color: #dce4e1;
-  --border-color-hover: #becbc7;
-  --border-subtle: #e9eeec;
+  --border-color: #d2ddd8;
+  --border-color-hover: #b8c9c2;
+  --border-subtle: #e3ebe7;
 
-  --surface-primary: #ffffff;
-  --surface-secondary: #f7f9f8;
-  --surface-muted: #edf2f0;
-  --glass-bg: rgba(255, 255, 255, 0.92);
-  --glass-border: rgba(255, 255, 255, 0.4);
+  --surface-primary: #fbfcfb;
+  --surface-secondary: #f1f5f3;
+  --surface-muted: #e7eeeb;
+  --glass-bg: rgba(251, 252, 251, 0.94);
+  --glass-border: rgba(255, 255, 255, 0.58);
 
   /* --- 圆角代币 (Radii) --- */
   /* 调整为更现代的微曲率圆角 */
@@ -111,8 +111,8 @@
   --surface-chat-ai: var(--surface-primary);
   --border-input: var(--border-color);
 
-  --color-sidebar-accent: #dcece8;
-  --color-sidebar-hover: rgba(23, 26, 25, 0.055);
+  --color-sidebar-accent: #dceae6;
+  --color-sidebar-hover: rgba(23, 26, 25, 0.045);
 
   /* --- 空间与网格系统 (Spacing & Grid - 基于 4px 模块) --- */
   --space-1: 0.25rem;  /* 4px  */

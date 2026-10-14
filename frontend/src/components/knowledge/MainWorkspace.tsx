@@ -41,6 +41,7 @@ interface MainWorkspaceProps {
   retrievalDebugError: string
   retrievalDebugKnowledgeBaseId: string | null
   generatingEvalDataset: boolean
+  attentionOnly: boolean
   onToggleUploadTaskDetails: () => void
   onToggleFailedItems: () => void
   onToggleSkippedItems: () => void
@@ -170,6 +171,7 @@ const MainWorkspace: React.FC<MainWorkspaceProps> = ({
   retrievalDebugError,
   retrievalDebugKnowledgeBaseId,
   generatingEvalDataset,
+  attentionOnly,
   onToggleUploadTaskDetails,
   onToggleFailedItems,
   onToggleSkippedItems,
@@ -247,6 +249,7 @@ const MainWorkspace: React.FC<MainWorkspaceProps> = ({
               selectedDocumentId={selectedDocumentId}
               documentDetailLoadingId={docContext.documentDetailLoading ? selectedDocumentId : null}
               reindexingDocumentId={docContext.reindexingDocumentId}
+              attentionOnly={attentionOnly}
               onSelectDocument={onSelectDocument}
               onOpenDocumentDetail={onOpenDocumentDetail}
               onReindexDocument={onReindexDocument}

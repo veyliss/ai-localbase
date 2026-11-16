@@ -187,6 +187,17 @@ func TestLegacyReportDoesNotImplyRealLLMGeneration(t *testing.T) {
 	if rpt.GenerationMode != "" {
 		t.Fatalf("legacy report must not infer generation mode: %q", rpt.GenerationMode)
 	}
+	known := syntheticQualityReport("known", GenerationModeLLM)
+	for _, pair := range [][2]*Report{{&rpt, known}, {known, &rpt}, {&rpt, &rpt}} {
+		comparison := Compare(pair[0], pair[1])
+		if comparison.Comparable || len(comparison.Metrics) != 0 || !strings.Contains(strings.Join(comparison.Reasons, "；"), "缺少生成模式") {
+			t.Fatalf("legacy report must not support a comparison: %#v", comparison)
+		}
+		decision := RecommendStrategy(pair[0], []StrategyCandidate{{Name: "candidate", Report: pair[1]}}, DefaultStrategyPolicy())
+		if decision.Approved {
+			t.Fatalf("legacy report must not support strategy approval: %#v", decision)
+		}
+	}
 	path := filepath.Join(t.TempDir(), "legacy.md")
 	if err := rpt.WriteMarkdown(path); err != nil {
 		t.Fatalf("write legacy Markdown report: %v", err)
@@ -244,5 +255,86 @@ func TestReportPreservesRetrievalHitWhenGenerationFails(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "## 失败用例") || !strings.Contains(string(data), "generation failed") {
 		t.Fatalf("generation failure was omitted from Markdown: %s", data)
+	}
+}
+
+func TestSyntheticRuntimeFailureCannotHideBehindOrdinaryMisses(t *testing.T) {
+	dataset := &offline.Dataset{Cases: []offline.GroundTruthCase{
+		{ID: "case-1", Question: "case-1", AnswerSnippets: []string{"合成证据"}},
+		{ID: "case-2", Question: "case-2", AnswerSnippets: []string{"合成证据"}},
+		{ID: "case-3", Question: "case-3", AnswerSnippets: []string{"合成证据"}},
+	}}
+	build := func(runID string, ordinaryMisses, generationFailure bool) *Report {
+		t.Helper()
+		retrieval := func(_ context.Context, question string) ([]offline.RetrievedChunkInfo, time.Duration, error) {
+			if ordinaryMisses && question != "case-1" {
+				return nil, time.Millisecond, nil
+			}
+			return []offline.RetrievedChunkInfo{{Text: "合成证据"}}, time.Millisecond, nil
+		}
+		generation := func(_ context.Context, question string, chunks []offline.RetrievedChunkInfo) (string, time.Duration, error) {
+			if generationFailure && question == "case-3" {
+				return "", time.Millisecond, fmt.Errorf("synthetic generation failure")
+			}
+			if len(chunks) == 0 {
+				return "", time.Millisecond, nil
+			}
+			return "合成证据", time.Millisecond, nil
+		}
+		results, err := offline.NewEvaluator(retrieval, generation, offline.EvaluatorConfig{}).Run(context.Background(), dataset)
+		if err != nil {
+			t.Fatalf("run synthetic evaluator: %v", err)
+		}
+		rpt := BuildReport(runID, "<memory>", results, dataset, 0.5)
+		rpt.GenerationMode = GenerationModeLLM
+		return rpt
+	}
+	baseline := build("ordinary-misses", true, false)
+	failed := build("failed-generation", false, true)
+	healthy := build("healthy", false, false)
+	for _, c := range baseline.Cases[1:] {
+		if c.Error != "未命中" || c.FailureCategory != offline.FailureCategoryRecallMiss {
+			t.Fatalf("expected ordinary retrieval misses, got %#v", c)
+		}
+	}
+	if failed.Cases[2].Error == "" || failed.Cases[2].FailureCategory != offline.FailureCategoryRuntimeError || !failed.Cases[2].Hit {
+		t.Fatalf("expected a generation runtime error with retained hit, got %#v", failed.Cases[2])
+	}
+	if failed.Metrics.HitRate != 1 || failed.Metrics.MRR != 1 || failed.Metrics.FaithfulnessScore != 1 || failed.Metrics.FaithfulnessEvaluatedCases != 2 {
+		t.Fatalf("fixture must reproduce apparently perfect partial metrics: %#v", failed.Metrics)
+	}
+	decision := RecommendStrategy(baseline, []StrategyCandidate{{Name: "failed", Report: failed}, {Name: "healthy", Report: healthy}}, DefaultStrategyPolicy())
+	if !decision.Approved || decision.RecommendedStrategy != "healthy" || decision.Evaluations[0].Approved || !strings.Contains(strings.Join(decision.Evaluations[0].Reasons, "；"), "runtime_error") {
+		t.Fatalf("a runtime failure was hidden behind ordinary miss counts: %#v", decision)
+	}
+	failedBaselineDecision := RecommendStrategy(failed, []StrategyCandidate{{Name: "healthy", Report: healthy}}, DefaultStrategyPolicy())
+	if failedBaselineDecision.Approved || failedBaselineDecision.RecommendedStrategy != "" || !strings.Contains(strings.Join(failedBaselineDecision.Reasons, "；"), "baseline 报告存在") {
+		t.Fatalf("failed baseline must not support approval: %#v", failedBaselineDecision)
+	}
+	for _, pair := range [][2]*Report{{baseline, failed}, {failed, healthy}} {
+		comparison := Compare(pair[0], pair[1])
+		if comparison.Comparable || len(comparison.Metrics) != 0 || !strings.Contains(strings.Join(comparison.Reasons, "；"), "runtime_error") {
+			t.Fatalf("runtime failure must invalidate comparisons: %#v", comparison)
+		}
+	}
+	if comparison := Compare(baseline, healthy); !comparison.Comparable || len(comparison.Metrics) != 8 {
+		t.Fatalf("ordinary miss baseline must remain comparable: %#v", comparison)
+	}
+}
+
+func syntheticQualityReport(runID string, mode GenerationMode) *Report {
+	return &Report{
+		RunID:          runID,
+		GenerationMode: mode,
+		Metrics: Metrics{
+			TotalCases: 3, AnswerableCases: 3, HitRate: 1, MRR: 1,
+			FaithfulnessScore: 1, FaithfulnessEvaluatedCases: 3, DirectEvidenceHitRate: 1,
+			RetrievalLatencyP95Ms: 100, GenerationLatencyP95Ms: 100,
+		},
+		Cases: []CaseReport{
+			{CaseID: "case-1", Hit: true, HitRank: 1, DirectEvidenceHit: true, FaithfulnessScore: 1, FaithfulnessEvaluated: true},
+			{CaseID: "case-2", Hit: true, HitRank: 1, DirectEvidenceHit: true, FaithfulnessScore: 1, FaithfulnessEvaluated: true},
+			{CaseID: "case-3", Hit: true, HitRank: 1, DirectEvidenceHit: true, FaithfulnessScore: 1, FaithfulnessEvaluated: true},
+		},
 	}
 }

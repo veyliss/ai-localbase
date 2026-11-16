@@ -29,12 +29,14 @@ type CaseRegression struct {
 type ReportComparison struct {
 	BaselineRunID  string
 	CandidateRunID string
+	Comparable     bool
+	Reasons        []string
 	Metrics        []MetricComparison
 	Regressions    []CaseRegression
 	NewHits        []string
 }
 
-// Compare reports aggregate deltas and case-level regressions for two runs.
+// Unknown generation modes cannot establish comparable answer quality.
 func Compare(baseline, candidate *Report) ReportComparison {
 	comparison := ReportComparison{}
 	if baseline != nil {
@@ -43,9 +45,11 @@ func Compare(baseline, candidate *Report) ReportComparison {
 	if candidate != nil {
 		comparison.CandidateRunID = candidate.RunID
 	}
-	if baseline == nil || candidate == nil {
+	comparison.Reasons = comparisonValidityReasons(baseline, candidate)
+	if len(comparison.Reasons) > 0 {
 		return comparison
 	}
+	comparison.Comparable = true
 
 	comparison.Metrics = []MetricComparison{
 		metric("hit_rate", baseline.Metrics.HitRate, candidate.Metrics.HitRate, true),

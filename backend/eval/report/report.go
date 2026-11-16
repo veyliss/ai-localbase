@@ -152,6 +152,42 @@ func BuildReport(runID string, datasetPath string, results []offline.CaseResult,
 	}
 }
 
+// Ordinary retrieval misses are quality results, not runtime failures.
+func reportValidityReasons(label string, value *Report) []string {
+	if value == nil {
+		return []string{fmt.Sprintf("缺少 %s 报告，无法判断策略是否回归", label)}
+	}
+
+	var reasons []string
+	switch value.GenerationMode {
+	case GenerationModeMock, GenerationModeRetrievalSummary, GenerationModeLLM:
+	case "":
+		reasons = append(reasons, fmt.Sprintf("%s 报告缺少生成模式（generation_mode），不能用于质量审批或比较", label))
+	default:
+		reasons = append(reasons, fmt.Sprintf("%s 报告包含未知生成模式 %q，不能用于质量审批或比较", label, value.GenerationMode))
+	}
+
+	runtimeErrors := 0
+	for _, item := range value.Cases {
+		if item.FailureCategory == offline.FailureCategoryRuntimeError {
+			runtimeErrors++
+		}
+	}
+	if runtimeErrors > 0 {
+		reasons = append(reasons, fmt.Sprintf("%s 报告存在 %d 个检索或生成运行错误（runtime_error），不能用于质量审批或比较", label, runtimeErrors))
+	}
+	return reasons
+}
+
+func comparisonValidityReasons(baseline, candidate *Report) []string {
+	reasons := reportValidityReasons("baseline", baseline)
+	reasons = append(reasons, reportValidityReasons("候选", candidate)...)
+	if len(reasons) == 0 && baseline.GenerationMode != candidate.GenerationMode {
+		reasons = append(reasons, fmt.Sprintf("生成模式不一致：baseline=%s，候选=%s，不能比较生成质量或 P95 延迟", baseline.GenerationMode, candidate.GenerationMode))
+	}
+	return reasons
+}
+
 // LoadJSON loads a previously generated report for local comparison.
 func LoadJSON(path string) (*Report, error) {
 	data, err := os.ReadFile(path)

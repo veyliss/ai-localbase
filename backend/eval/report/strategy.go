@@ -53,13 +53,11 @@ type StrategyDecision struct {
 	Evaluations         []StrategyEvaluation
 }
 
-// RecommendStrategy evaluates all candidates against one baseline and returns
-// the best approved candidate. If none passes, the baseline remains the safe
-// recommendation and Approved is false.
+// Only a valid baseline can support a strategy recommendation.
 func RecommendStrategy(baseline *Report, candidates []StrategyCandidate, policy StrategyPolicy) StrategyDecision {
 	decision := StrategyDecision{}
-	if baseline == nil {
-		decision.Reasons = []string{"缺少 baseline 报告，无法判断策略是否回归"}
+	if reasons := reportValidityReasons("baseline", baseline); len(reasons) > 0 {
+		decision.Reasons = reasons
 		return decision
 	}
 	if policy.MaxP95Ratio <= 0 {
@@ -99,8 +97,8 @@ func RecommendStrategy(baseline *Report, candidates []StrategyCandidate, policy 
 
 func evaluateStrategyCandidate(name string, baseline, candidate *Report, policy StrategyPolicy) StrategyEvaluation {
 	evaluation := StrategyEvaluation{Name: name}
-	if candidate == nil {
-		evaluation.Reasons = []string{"报告不存在或无法加载"}
+	if reasons := comparisonValidityReasons(baseline, candidate); len(reasons) > 0 {
+		evaluation.Reasons = reasons
 		return evaluation
 	}
 
@@ -133,10 +131,6 @@ func evaluateStrategyCandidate(name string, baseline, candidate *Report, policy 
 	if baseMetrics.GenerationLatencyP95Ms > 0 && candidateMetrics.GenerationLatencyP95Ms > baseMetrics.GenerationLatencyP95Ms*policy.MaxP95Ratio {
 		evaluation.Reasons = append(evaluation.Reasons, "生成 P95 超过 baseline 的允许比例")
 	}
-	if reportErrorCount(candidate) > reportErrorCount(baseline) {
-		evaluation.Reasons = append(evaluation.Reasons, "运行错误数高于 baseline")
-	}
-
 	evaluation.Approved = len(evaluation.Reasons) == 0
 	evaluation.Score = strategyScore(candidateMetrics)
 	if evaluation.Approved {
@@ -162,17 +156,4 @@ func strategyScore(metrics Metrics) float64 {
 		metrics.FaithfulnessScore*0.25 +
 		metrics.DirectEvidenceHitRate*0.15 +
 		latencyScore*0.05
-}
-
-func reportErrorCount(value *Report) int {
-	if value == nil {
-		return 0
-	}
-	count := 0
-	for _, item := range value.Cases {
-		if strings.TrimSpace(item.Error) != "" {
-			count++
-		}
-	}
-	return count
 }

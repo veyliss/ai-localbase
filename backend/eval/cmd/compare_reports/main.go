@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -10,38 +11,53 @@ import (
 )
 
 func main() {
-	baselinePath := flag.String("baseline", "", "基线报告 JSON 路径")
-	candidatePath := flag.String("candidate", "", "候选报告 JSON 路径")
-	outputPath := flag.String("output", "", "可选的 Markdown 对比报告输出路径")
-	failOnRegression := flag.Bool("fail-on-regression", false, "存在指标退步或用例退步时返回非零退出码")
-	flag.Parse()
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("compare_reports", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	baselinePath := flags.String("baseline", "", "基线报告 JSON 路径")
+	candidatePath := flags.String("candidate", "", "候选报告 JSON 路径")
+	outputPath := flags.String("output", "", "可选的 Markdown 对比报告输出路径")
+	failOnRegression := flags.Bool("fail-on-regression", false, "存在指标退步、用例退步或报告不可比时返回非零退出码")
+	if err := flags.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
 
 	if strings.TrimSpace(*baselinePath) == "" || strings.TrimSpace(*candidatePath) == "" {
-		fmt.Fprintln(os.Stderr, "用法: go run ./eval/cmd/compare_reports -baseline <baseline.json> -candidate <candidate.json>")
-		os.Exit(2)
+		fmt.Fprintln(stderr, "用法: go run ./eval/cmd/compare_reports -baseline <baseline.json> -candidate <candidate.json>")
+		return 2
 	}
 
 	baseline, err := report.LoadJSON(*baselinePath)
 	if err != nil {
-		fatal(err)
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
 	candidate, err := report.LoadJSON(*candidatePath)
 	if err != nil {
-		fatal(err)
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
 
 	comparison := report.Compare(baseline, candidate)
 	markdown := renderMarkdown(comparison, *baselinePath, *candidatePath)
 	if strings.TrimSpace(*outputPath) != "" {
 		if err := os.WriteFile(*outputPath, []byte(markdown), 0o644); err != nil {
-			fatal(fmt.Errorf("写入对比报告失败: %w", err))
+			fmt.Fprintf(stderr, "写入对比报告失败: %v\n", err)
+			return 1
 		}
 	}
-	fmt.Print(markdown)
+	fmt.Fprint(stdout, markdown)
 
 	if *failOnRegression && hasRegression(comparison) {
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func renderMarkdown(comparison report.ReportComparison, baselinePath, candidatePath string) string {
@@ -49,6 +65,17 @@ func renderMarkdown(comparison report.ReportComparison, baselinePath, candidateP
 	builder.WriteString("# RAG Baseline 对比\n\n")
 	builder.WriteString(fmt.Sprintf("- 基线：`%s`（%s）\n", baselinePath, comparison.BaselineRunID))
 	builder.WriteString(fmt.Sprintf("- 候选：`%s`（%s）\n\n", candidatePath, comparison.CandidateRunID))
+	if !comparison.Comparable || len(comparison.Metrics) == 0 || len(comparison.Reasons) > 0 {
+		builder.WriteString("## 无法比较\n\n")
+		for _, reason := range comparison.Reasons {
+			builder.WriteString(fmt.Sprintf("- %s\n", reason))
+		}
+		if len(comparison.Reasons) == 0 {
+			builder.WriteString("- 缺少有效的可比指标，不能判定是否回归。\n")
+		}
+		builder.WriteString("\n未输出指标涨跌或用例变化结论，不能据此通过质量审批。\n")
+		return builder.String()
+	}
 	builder.WriteString("## 指标差异\n\n")
 	builder.WriteString("| 指标 | 基线 | 候选 | 差值 | 方向 |\n|---|---:|---:|---:|---|\n")
 	for _, item := range comparison.Metrics {
@@ -72,6 +99,9 @@ func renderMarkdown(comparison report.ReportComparison, baselinePath, candidateP
 }
 
 func hasRegression(comparison report.ReportComparison) bool {
+	if !comparison.Comparable || len(comparison.Metrics) == 0 || len(comparison.Reasons) > 0 {
+		return true
+	}
 	if len(comparison.Regressions) > 0 {
 		return true
 	}
@@ -84,9 +114,4 @@ func hasRegression(comparison report.ReportComparison) bool {
 		}
 	}
 	return false
-}
-
-func fatal(err error) {
-	fmt.Fprintln(os.Stderr, err)
-	os.Exit(1)
 }

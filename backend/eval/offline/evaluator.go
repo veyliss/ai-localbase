@@ -108,16 +108,7 @@ func (e *Evaluator) EvaluateCase(ctx context.Context, gt GroundTruthCase) (CaseR
 	}
 	result.RetrievedChunks = chunks
 
-	// 2. 执行生成
-	answer, generationLatency, err := e.generation(ctx, gt.Question, chunks)
-	result.GenerationLatency = generationLatency
-	if err != nil {
-		return result, fmt.Errorf("generation failed: %w", err)
-	}
-	result.LLMAnswer = answer
-	ApplyFaithfulness(&result)
-
-	// 3. 计算命中指标
+	// 2. 先计算纯检索指标，生成失败也必须保留召回结果。
 	classification := ClassifyHit(result, gt, e.config.HitThreshold)
 	result.DocumentHit = classification.DocumentHit
 	result.ChunkHit = classification.ChunkHit
@@ -126,7 +117,17 @@ func (e *Evaluator) EvaluateCase(ctx context.Context, gt GroundTruthCase) (CaseR
 	if classification.Hit {
 		result.HitRank = classification.Rank
 		result.ReciprocalRank = 1.0 / float64(classification.Rank)
-	} else if !isNoAnswerCase(gt) {
+	}
+
+	// 3. 执行生成
+	answer, generationLatency, err := e.generation(ctx, gt.Question, chunks)
+	result.GenerationLatency = generationLatency
+	if err != nil {
+		return result, fmt.Errorf("generation failed: %w", err)
+	}
+	result.LLMAnswer = answer
+	ApplyFaithfulness(&result)
+	if !classification.Hit && !isNoAnswerCase(gt) {
 		result.Error = "未命中"
 	}
 	failure := ClassifyFailure(result, gt, e.config.HitThreshold)

@@ -20,9 +20,13 @@ import (
 	"ai-localbase/internal/service"
 )
 
+type evalLLMClient interface {
+	ChatWithContext(context.Context, model.ChatCompletionRequest) (model.ChatCompletionResponse, error)
+}
+
 type realEvalRuntime struct {
 	appService      *service.AppService
-	llmService      *service.LLMService
+	llmService      evalLLMClient
 	casesByQuestion map[string]offline.GroundTruthCase
 	realLLM         bool
 	overrides       evalOverrides
@@ -183,6 +187,7 @@ func main() {
 
 	runID := buildRunID(defaultRunPrefix, *runPrefix, *runLabel, time.Now())
 	rpt := report.BuildReport(runID, *dataset, results, ds, *hitThreshold)
+	rpt.GenerationMode = resolveGenerationMode(*mockMode, *realLLM)
 
 	jsonPath := filepath.Join(*outputDir, runID+".json")
 	if err := rpt.WriteJSON(jsonPath); err != nil {
@@ -198,10 +203,22 @@ func main() {
 
 	printSummary(rpt)
 
-	if rpt.Metrics.HitRate < 0.5 {
-		log.Printf("[eval] 警告: HitRate=%.2f%% 低于 50%%，评估不通过", rpt.Metrics.HitRate*100)
+	if reason := evalFailureReason(rpt); reason != "" {
+		log.Printf("[eval] %s", reason)
 		os.Exit(1)
 	}
+}
+
+func evalFailureReason(rpt *report.Report) string {
+	for _, result := range rpt.Cases {
+		if result.FailureCategory == offline.FailureCategoryRuntimeError {
+			return "存在检索或生成运行错误，评估不通过"
+		}
+	}
+	if rpt.Metrics.HitRate < 0.5 {
+		return fmt.Sprintf("HitRate=%.2f%% 低于 50%%，评估不通过", rpt.Metrics.HitRate*100)
+	}
+	return ""
 }
 
 type evalOverridesInput struct {
@@ -1318,37 +1335,41 @@ func (r *realEvalRuntime) generation(ctx context.Context, question string, chunk
 
 	chatConfig := r.evalChatConfig()
 	if strings.TrimSpace(chatConfig.Model) == "" {
-		answer := buildSummaryAnswer(question, chunks) + "\n\n[degraded] 未配置 Chat 模型，已回退为检索摘要回答。"
-		return answer, time.Since(startedAt), nil
+		return "", time.Since(startedAt), fmt.Errorf("真实 LLM 生成失败：未配置 Chat 模型")
 	}
 
 	prompt := buildRealLLMPrompt(question, chunks)
-	resp, err := r.llmService.Chat(model.ChatCompletionRequest{
+	resp, err := r.llmService.ChatWithContext(ctx, model.ChatCompletionRequest{
 		Messages: []model.ChatMessage{{Role: "user", Content: prompt}},
 		Config:   chatConfig,
 	})
 	latency := time.Since(startedAt)
 	if err != nil {
-		answer := buildSummaryAnswer(question, chunks) + fmt.Sprintf("\n\n[degraded] LLM 调用失败，已回退为检索摘要回答：%v", err)
-		return answer, latency, nil
+		// 不向报告传递可能包含模型 URL、API key 或上游正文的原始错误。
+		return "", latency, fmt.Errorf("真实 LLM 生成失败：模型调用失败")
+	}
+	if degraded, _ := resp.Metadata["degraded"].(bool); degraded {
+		return "", latency, fmt.Errorf("真实 LLM 生成失败：收到降级响应")
 	}
 	if len(resp.Choices) == 0 {
-		answer := buildSummaryAnswer(question, chunks) + "\n\n[degraded] LLM 返回空结果，已回退为检索摘要回答。"
-		return answer, latency, nil
+		return "", latency, fmt.Errorf("真实 LLM 生成失败：模型返回空 choices")
 	}
 
 	answer := strings.TrimSpace(resp.Choices[0].Message.Content)
 	if answer == "" {
-		answer = buildSummaryAnswer(question, chunks)
-	}
-	if degraded, _ := resp.Metadata["degraded"].(bool); degraded {
-		if upstream, _ := resp.Metadata["upstreamError"].(string); strings.TrimSpace(upstream) != "" {
-			answer += "\n\n[degraded] " + upstream
-		} else {
-			answer += "\n\n[degraded] 已使用本地降级响应。"
-		}
+		return "", latency, fmt.Errorf("真实 LLM 生成失败：模型返回空 content")
 	}
 	return answer, latency, nil
+}
+
+func resolveGenerationMode(mockMode, realLLM bool) report.GenerationMode {
+	if mockMode {
+		return report.GenerationModeMock
+	}
+	if realLLM {
+		return report.GenerationModeLLM
+	}
+	return report.GenerationModeRetrievalSummary
 }
 
 func (r *realEvalRuntime) evalEmbeddingConfig() model.EmbeddingModelConfig {

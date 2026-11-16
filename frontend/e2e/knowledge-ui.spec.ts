@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
+import type { EvalRunSummary } from '../src/services/api'
 
 const timestamp = '2026-10-01T12:00:00Z'
 
@@ -23,13 +24,44 @@ const documents = {
   },
 }
 
+const evalRun = (runId: string, overrides: Partial<EvalRunSummary> = {}): EvalRunSummary => ({
+  runId,
+  datasetId: 'eval-alpha',
+  datasetName: '公开合成评测集',
+  knowledgeBaseId: 'kb-alpha',
+  searchMode: 'dense',
+  rerankStrategy: 'keyword',
+  queryRewriteUsed: false,
+  topK: 12,
+  comparisonFingerprint: 'web-retrieval-v1:snapshot-alpha',
+  startedAt: timestamp,
+  elapsedMs: 500,
+  metrics: {
+    totalCases: 10, hitCount: 9, missCount: 1, hitRate: 0.9, mrr: 0.6,
+    latencyP50Ms: 20, latencyP95Ms: 50, lowConfidence: 0, errorCount: 0,
+    skippedDisabled: 0, evidenceSupportedCount: 9, evidenceSupportRate: 0.9,
+    citationMismatchCount: 0, directEvidenceHitCount: 9, directEvidenceHitRate: 0.9,
+    evidenceGateDroppedCount: 0, evidenceGateAffectedCases: 0, evidenceGateEmptyResults: 0,
+  },
+  ...overrides,
+})
+
+const openEvalTrend = async (page: Page) => {
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: '聊天' })).toBeVisible()
+  await page.locator('.app-rail-nav').getByRole('button', { name: '知识库' }).click()
+  await page.getByRole('tab', { name: '质量评估' }).click()
+  await page.getByRole('tab', { name: '质量趋势' }).click()
+  await expect(page.locator('.kb-eval-trend-panel')).toBeVisible()
+}
+
 const respondJson = (route: Route, body: unknown) => route.fulfill({
   status: 200,
   contentType: 'application/json',
   body: JSON.stringify(body),
 })
 
-const installKnowledgeApiMocks = async (page: Page) => {
+const installKnowledgeApiMocks = async (page: Page, evalRuns: EvalRunSummary[] = []) => {
   const unexpectedRequests: string[] = []
   await page.route('**/health', (route) => respondJson(route, { status: 'ok' }))
   await page.route('**/api/**', async (route) => {
@@ -122,7 +154,7 @@ const installKnowledgeApiMocks = async (page: Page) => {
       return
     }
     if (pathname === '/api/eval/datasets' || pathname === '/api/eval/runs') {
-      await respondJson(route, { items: [] })
+      await respondJson(route, { items: pathname === '/api/eval/runs' ? evalRuns : [] })
       return
     }
 
@@ -132,6 +164,73 @@ const installKnowledgeApiMocks = async (page: Page) => {
 
   return unexpectedRequests
 }
+
+test.describe('检索评测趋势可比性', () => {
+  test('仅对同条件快照显示涨跌和曲线，刷新失败保留旧记录', async ({ page }, testInfo) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+    const latest = evalRun('latest')
+    const unrelated = evalRun('other', { comparisonFingerprint: 'web-retrieval-v1:other-index' })
+    const previous = evalRun('previous', {
+      searchMode: 'hybrid',
+      startedAt: '2026-09-30T12:00:00Z',
+      metrics: { ...latest.metrics, hitRate: 0.7, mrr: 0.3 },
+    })
+    const unexpectedRequests = await installKnowledgeApiMocks(page, [latest, unrelated, previous])
+    await openEvalTrend(page)
+    await page.setViewportSize({ width: 1280, height: 1200 })
+
+    const panel = page.locator('.kb-eval-trend-panel')
+    await expect(panel.getByLabel('评测可比性说明')).toContainText('1 次不同条件运行')
+    await expect(panel.locator('.kb-eval-trend-summary')).toContainText('+20.0%')
+    await expect(panel.locator('.kb-eval-trend-summary')).toContainText('+0.300')
+    await expect(panel.locator('.kb-eval-chart-head')).toContainText('最近 2 次运行')
+    await expect(panel.locator('.kb-eval-run-table tbody tr')).toHaveCount(3)
+    await expect(panel).toContainText('不代表生成答案正确率')
+    await expect(panel).toContainText('Top K 12')
+    await page.screenshot({ path: testInfo.outputPath('evaluation-trend-comparable.png'), fullPage: true })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(panel.getByLabel('评测可比性说明')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath('evaluation-trend-narrow.png'), fullPage: true })
+    await page.setViewportSize({ width: 1280, height: 1200 })
+
+    await page.route('**/api/eval/runs**', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"合成刷新失败"}' }))
+    await panel.getByRole('button', { name: '刷新质量趋势' }).click()
+    await expect(panel.locator('.kb-eval-history-error')).toBeVisible()
+    await expect(panel.locator('.kb-eval-run-table tbody tr')).toHaveCount(3)
+
+    await page.route('**/api/eval/runs**', (route) => respondJson(route, { items: [] }))
+    await panel.getByRole('button', { name: '刷新质量趋势' }).click()
+    await expect(panel).toContainText('暂无运行记录')
+    await expect(panel.locator('.kb-eval-history-error')).toHaveCount(0)
+    await expect(panel.locator('.kb-eval-chart')).toHaveCount(0)
+    expect(pageErrors).toEqual([])
+    expect(unexpectedRequests).toEqual([])
+  })
+
+  for (const scenario of ['不同评测集', '不同样本数', '不同索引快照', '缺少旧快照', '运行中资源变更'] as const) {
+    test(`${scenario}不显示涨跌或策略改进结论`, async ({ page }) => {
+      const latest = evalRun('latest', scenario === '缺少旧快照' ? { comparisonFingerprint: undefined }
+        : scenario === '运行中资源变更' ? { comparisonFingerprint: undefined, comparisonUnavailableReason: '评测前后索引或模型配置发生变化，不能验证可比性。' } : {})
+      const previous = evalRun('previous', {
+        datasetId: scenario === '不同评测集' ? 'eval-beta' : latest.datasetId,
+        comparisonFingerprint: scenario === '不同索引快照' ? 'web-retrieval-v1:rebuilt' : latest.comparisonFingerprint,
+        metrics: { ...latest.metrics, totalCases: scenario === '不同样本数' ? 9 : 10, hitRate: 0.1, mrr: 0.1 },
+      })
+      const unexpectedRequests = await installKnowledgeApiMocks(page, [latest, previous])
+      await openEvalTrend(page)
+      const panel = page.locator('.kb-eval-trend-panel')
+      await expect(panel.getByLabel('评测可比性说明')).toContainText(scenario === '缺少旧快照' ? '无法验证可比性'
+        : scenario === '运行中资源变更' ? '配置发生变化' : '暂无同条件历史运行')
+      await expect(panel.locator('.kb-eval-trend-summary [data-direction]')).toHaveCount(0)
+      await expect(panel.locator('.kb-eval-chart')).toHaveCount(0)
+      await expect(panel).not.toContainText('当前排序策略较上一轮更有效')
+      await expect(panel.locator('.kb-eval-run-table tbody tr')).toHaveCount(2)
+      expect(unexpectedRequests).toEqual([])
+    })
+  }
+})
 
 test.describe('隔离知识库工作区回归', () => {
   test('上传目录菜单会打开带目录选择属性的文件选择器', async ({ page }) => {

@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -67,12 +70,25 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 	if topK > 50 {
 		topK = 50
 	}
-	searchMode := normalizeRetrievalMode(req.SearchMode)
+	searchMode := s.resolvedRetrievalSearchMode(model.ChatCompletionRequest{
+		RetrievalMode:   req.SearchMode,
+		KnowledgeBaseID: dataset.KnowledgeBaseID,
+		DocumentID:      dataset.DocumentID,
+	})
 	rerankStrategy := normalizeRerankStrategy(req.RerankStrategy)
 	if rerankStrategy == "" {
 		rerankStrategy = s.rerankStrategy()
 	}
 
+	comparisonFingerprint := s.evalRunComparisonFingerprint(dataset, req.IncludeDisabled)
+	comparisonUnavailableReason := ""
+	if comparisonFingerprint == "" {
+		comparisonUnavailableReason = "无法确认评测检索范围，不能验证可比性。"
+	}
+	queryRewriteUsed := evalRunQueryRewriteUsed(req, s.queryRewriteEnabled())
+	queryRewriteMaxVariants := s.queryRewriteMaxVariantsForRequest(model.ChatCompletionRequest{
+		QueryRewriteMaxVariants: req.QueryRewriteMaxVariants,
+	})
 	startedAt := time.Now()
 	startedAtLabel := startedAt.UTC().Format(time.RFC3339)
 	results := make([]model.EvalRunCaseResult, 0, len(dataset.Items))
@@ -104,8 +120,8 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 			TopK:                    topK,
 			SearchMode:              searchMode,
 			RerankStrategy:          rerankStrategy,
-			EnableQueryRewrite:      req.EnableQueryRewrite,
-			QueryRewriteMaxVariants: req.QueryRewriteMaxVariants,
+			EnableQueryRewrite:      &queryRewriteUsed,
+			QueryRewriteMaxVariants: queryRewriteMaxVariants,
 		}
 		if debugReq.KnowledgeBaseID == "" {
 			debugReq.KnowledgeBaseID = firstEvalSourceKnowledgeBaseID(item)
@@ -160,19 +176,28 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 		return model.RunEvalDatasetResponse{}, fmt.Errorf("no enabled eval cases to run")
 	}
 
+	if comparisonFingerprint != "" && comparisonFingerprint != s.evalRunComparisonFingerprint(dataset, req.IncludeDisabled) {
+		comparisonFingerprint = ""
+		comparisonUnavailableReason = "评测前后索引或模型配置发生变化，不能验证可比性。"
+	}
+
 	response := model.RunEvalDatasetResponse{
-		RunID:            util.NextID("eval-run"),
-		DatasetID:        dataset.ID,
-		DatasetName:      dataset.Name,
-		KnowledgeBaseID:  dataset.KnowledgeBaseID,
-		DocumentID:       dataset.DocumentID,
-		SearchMode:       evalRunSearchModeLabel(runSearchMode, searchMode),
-		RerankStrategy:   rerankStrategy,
-		QueryRewriteUsed: evalRunQueryRewriteUsed(req, s.queryRewriteEnabled()),
-		StartedAt:        startedAtLabel,
-		ElapsedMs:        time.Since(startedAt).Milliseconds(),
-		Metrics:          buildEvalRunMetrics(results, skippedDisabled),
-		Cases:            results,
+		RunID:                       util.NextID("eval-run"),
+		DatasetID:                   dataset.ID,
+		DatasetName:                 dataset.Name,
+		KnowledgeBaseID:             dataset.KnowledgeBaseID,
+		DocumentID:                  dataset.DocumentID,
+		SearchMode:                  evalRunSearchModeLabel(runSearchMode, searchMode),
+		RerankStrategy:              rerankStrategy,
+		QueryRewriteUsed:            queryRewriteUsed,
+		TopK:                        topK,
+		QueryRewriteMaxVariants:     queryRewriteMaxVariants,
+		ComparisonFingerprint:       comparisonFingerprint,
+		ComparisonUnavailableReason: comparisonUnavailableReason,
+		StartedAt:                   startedAtLabel,
+		ElapsedMs:                   time.Since(startedAt).Milliseconds(),
+		Metrics:                     buildEvalRunMetrics(results, skippedDisabled),
+		Cases:                       results,
 	}
 	if err := s.saveEvalRun(response); err != nil {
 		return model.RunEvalDatasetResponse{}, fmt.Errorf("save eval run: %w", err)
@@ -180,19 +205,136 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 	return response, nil
 }
 
+type evalIndexSnapshot struct {
+	KnowledgeBaseID      string
+	DocumentID           string
+	Version              int
+	Checksum             string
+	IndexVersion         int
+	IndexRunID           string
+	IndexFence           string
+	EmbeddingFingerprint string
+	ChunkCount           int
+	IndexedAt            string
+}
+
+func (s *AppService) evalRunComparisonFingerprint(dataset model.EvalDataset, includeDisabled bool) string {
+	items := make([]model.EvalGroundTruthCase, 0, len(dataset.Items))
+	scopes := make(map[string]bool)
+	for _, item := range dataset.Items {
+		if item.Disabled && !includeDisabled {
+			continue
+		}
+		item.Disabled = false
+		item.ReviewStatus = ""
+		item.Notes = ""
+		item.Difficulty = ""
+		items = append(items, item)
+		knowledgeBaseID := dataset.KnowledgeBaseID
+		if knowledgeBaseID == "" {
+			knowledgeBaseID = firstEvalSourceKnowledgeBaseID(item)
+		}
+		ids, err := s.resolveRetrievalKnowledgeBaseIDs(model.ChatCompletionRequest{
+			KnowledgeBaseID: knowledgeBaseID,
+			DocumentID:      dataset.DocumentID,
+		})
+		if err != nil {
+			return ""
+		}
+		for _, id := range ids {
+			scopes[id] = true
+		}
+	}
+	knowledgeBaseIDs := make([]string, 0, len(scopes))
+	for id := range scopes {
+		knowledgeBaseIDs = append(knowledgeBaseIDs, id)
+	}
+	sort.Strings(knowledgeBaseIDs)
+
+	s.state.Mu.RLock()
+	chat := s.state.Config.Chat
+	embedding := s.state.Config.Embedding
+	retrieval := normalizeRetrievalConfig(s.state.Config.Retrieval, s.serverConfig)
+	corpus := make([]evalIndexSnapshot, 0)
+	for _, knowledgeBaseID := range knowledgeBaseIDs {
+		for _, document := range s.state.KnowledgeBases[knowledgeBaseID].Documents {
+			if !isRetrievableDocument(document) || (dataset.DocumentID != "" && document.ID != dataset.DocumentID) {
+				continue
+			}
+			corpus = append(corpus, evalIndexSnapshot{
+				KnowledgeBaseID:      knowledgeBaseID,
+				DocumentID:           document.ID,
+				Version:              document.Version,
+				Checksum:             document.Checksum,
+				IndexVersion:         document.IndexVersion,
+				IndexRunID:           document.IndexRunID,
+				IndexFence:           document.IndexFence,
+				EmbeddingFingerprint: document.EmbeddingFingerprint,
+				ChunkCount:           document.ChunkCount,
+				IndexedAt:            document.IndexedAt,
+			})
+		}
+	}
+	s.state.Mu.RUnlock()
+	sort.Slice(corpus, func(i, j int) bool {
+		if corpus[i].KnowledgeBaseID != corpus[j].KnowledgeBaseID {
+			return corpus[i].KnowledgeBaseID < corpus[j].KnowledgeBaseID
+		}
+		return corpus[i].DocumentID < corpus[j].DocumentID
+	})
+	chat.APIKey, chat.APIKeyConfigured, chat.ClearAPIKey = "", false, false
+	chat.BaseURL = normalizeEmbeddingBaseURL(chat.BaseURL)
+	embedding.APIKey, embedding.APIKeyConfigured, embedding.ClearAPIKey = "", false, false
+	embedding.BaseURL = normalizeEmbeddingBaseURL(embedding.BaseURL)
+	// Request-level strategy variables may differ while the baseline resources stay fixed.
+	retrieval.DefaultSearchMode, retrieval.RerankStrategy = "", ""
+	retrieval.EnableQueryRewrite, retrieval.QueryRewriteMaxVariants = false, 0
+	qdrantEndpoint, collectionPrefix, distance := "", "", ""
+	if s.qdrant != nil {
+		qdrantEndpoint = normalizeEmbeddingBaseURL(s.qdrant.baseURL)
+		collectionPrefix, distance = s.qdrant.collectionPrefix, s.qdrant.distance
+	}
+	encoded, err := json.Marshal(struct {
+		DatasetID            string
+		KnowledgeBaseID      string
+		DocumentID           string
+		Items                []model.EvalGroundTruthCase
+		Scopes               []string
+		Corpus               []evalIndexSnapshot
+		Chat                 model.ChatConfig
+		Embedding            model.EmbeddingConfig
+		Retrieval            model.RetrievalConfig
+		QdrantEndpoint       string
+		CollectionPrefix     string
+		Distance             string
+		VectorSize           int
+		DefaultModelEndpoint string
+	}{dataset.ID, dataset.KnowledgeBaseID, dataset.DocumentID, items, knowledgeBaseIDs, corpus, chat, embedding, retrieval,
+		qdrantEndpoint, collectionPrefix, distance, s.qdrantVectorSize(), normalizeEmbeddingBaseURL(s.serverConfig.OllamaBaseURL)})
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(encoded)
+	return "web-retrieval-v1:" + hex.EncodeToString(digest[:])
+}
+
 func evalRunSummary(run model.RunEvalDatasetResponse) model.EvalRunSummary {
 	return model.EvalRunSummary{
-		RunID:            run.RunID,
-		DatasetID:        run.DatasetID,
-		DatasetName:      run.DatasetName,
-		KnowledgeBaseID:  run.KnowledgeBaseID,
-		DocumentID:       run.DocumentID,
-		SearchMode:       run.SearchMode,
-		RerankStrategy:   run.RerankStrategy,
-		QueryRewriteUsed: run.QueryRewriteUsed,
-		StartedAt:        run.StartedAt,
-		ElapsedMs:        run.ElapsedMs,
-		Metrics:          run.Metrics,
+		RunID:                       run.RunID,
+		DatasetID:                   run.DatasetID,
+		DatasetName:                 run.DatasetName,
+		KnowledgeBaseID:             run.KnowledgeBaseID,
+		DocumentID:                  run.DocumentID,
+		SearchMode:                  run.SearchMode,
+		RerankStrategy:              run.RerankStrategy,
+		QueryRewriteUsed:            run.QueryRewriteUsed,
+		TopK:                        run.TopK,
+		QueryRewriteMaxVariants:     run.QueryRewriteMaxVariants,
+		ComparisonFingerprint:       run.ComparisonFingerprint,
+		ComparisonUnavailableReason: run.ComparisonUnavailableReason,
+		StartedAt:                   run.StartedAt,
+		ElapsedMs:                   run.ElapsedMs,
+		Metrics:                     run.Metrics,
 	}
 }
 

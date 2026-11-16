@@ -1,12 +1,20 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"ai-localbase/eval/offline"
+	"ai-localbase/eval/report"
 	"ai-localbase/internal/model"
+	"ai-localbase/internal/service"
 )
 
 func TestBuildEvalOverrides(t *testing.T) {
@@ -306,6 +314,199 @@ func TestBuildSummaryAnswerMarksMissingEvidenceAsAbstention(t *testing.T) {
 	if faithfulness.Evaluated || faithfulness.ClaimCount != 0 || faithfulness.UnsupportedClaimCount != 0 {
 		t.Fatalf("expected missing-evidence fallback to be excluded from factual claims, got %#v", faithfulness)
 	}
+}
+
+func TestEvalFailureReason(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		hitRate  float64
+		category string
+		want     string
+	}{
+		{"successful run", 1, "", ""},
+		{"hit rate boundary", 0.5, "", ""},
+		{"low hit rate", 0.49, "", "低于 50%"},
+		{"generation failure with complete retrieval hits", 1, offline.FailureCategoryRuntimeError, "运行错误"},
+		{"retrieval failure", 0, offline.FailureCategoryRuntimeError, "运行错误"},
+		{"ordinary retrieval miss", 0.8, offline.FailureCategoryRecallMiss, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rpt := &report.Report{Metrics: report.Metrics{HitRate: tc.hitRate}, Cases: []report.CaseReport{{FailureCategory: tc.category}}}
+			got := evalFailureReason(rpt)
+			if tc.want == "" && got != "" || tc.want != "" && !strings.Contains(got, tc.want) {
+				t.Fatalf("exit reason = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveGenerationMode(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mockMode bool
+		realLLM  bool
+		want     report.GenerationMode
+	}{
+		{name: "mock", mockMode: true, want: report.GenerationModeMock},
+		{name: "mock overrides real llm", mockMode: true, realLLM: true, want: report.GenerationModeMock},
+		{name: "retrieval summary", want: report.GenerationModeRetrievalSummary},
+		{name: "real llm", realLLM: true, want: report.GenerationModeLLM},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveGenerationMode(tc.mockMode, tc.realLLM); got != tc.want {
+				t.Fatalf("expected generation mode %q, got %q", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestRealEvalGenerationPreservesRetrievalSummary(t *testing.T) {
+	// Deliberately omit services: summary mode must never access model config or call a model.
+	runtime := &realEvalRuntime{}
+	for _, chunks := range [][]offline.RetrievedChunkInfo{
+		{{Text: "本地合成证据。"}},
+		nil,
+	} {
+		answer, latency, err := runtime.generation(context.Background(), "测试问题", chunks)
+		if err != nil || answer != buildSummaryAnswer("测试问题", chunks) {
+			t.Fatalf("summary mode changed: answer=%q err=%v", answer, err)
+		}
+		if latency < 0 {
+			t.Fatalf("unexpected latency: %v", latency)
+		}
+	}
+}
+
+func TestRealEvalGenerationRejectsMissingChatModel(t *testing.T) {
+	runtime := &realEvalRuntime{
+		realLLM: true,
+		llmService: evalLLMClientFunc(func(context.Context, model.ChatCompletionRequest) (model.ChatCompletionResponse, error) {
+			t.Fatal("a missing model must fail before making a model request")
+			return model.ChatCompletionResponse{}, nil
+		}),
+	}
+	answer, _, err := runtime.generation(context.Background(), "测试问题", []offline.RetrievedChunkInfo{{Text: "摘要不应替代模型答案。"}})
+	if err == nil || !strings.Contains(err.Error(), "未配置 Chat 模型") || answer != "" {
+		t.Fatalf("expected missing model error without a summary answer, got answer=%q err=%v", answer, err)
+	}
+}
+
+func TestRealEvalGenerationRejectsInvalidModelResults(t *testing.T) {
+	const privateURL = "https://private-model.invalid/v1"
+	const privateKey = "sk-synthetic-secret"
+	upstreamError := "raw upstream error: " + privateURL + " key=" + privateKey
+	choices := []model.ChatCompletionChoice{{Message: model.ChatMessage{Content: "不应计为真实 LLM 成功的摘要。"}}}
+	for _, tc := range []struct {
+		name   string
+		resp   model.ChatCompletionResponse
+		err    error
+		reason string
+	}{
+		{name: "upstream error", err: fmt.Errorf("%s", upstreamError), reason: "模型调用失败"},
+		{name: "empty choices", reason: "空 choices"},
+		{name: "empty content", resp: model.ChatCompletionResponse{Choices: []model.ChatCompletionChoice{{}}}, reason: "空 content"},
+		{name: "whitespace content", resp: model.ChatCompletionResponse{Choices: []model.ChatCompletionChoice{{Message: model.ChatMessage{Content: " \n\t "}}}}, reason: "空 content"},
+		{name: "degraded with upstream error", resp: model.ChatCompletionResponse{Choices: choices, Metadata: map[string]any{"degraded": true, "upstreamError": upstreamError}}, reason: "降级响应"},
+		{name: "degraded without upstream error", resp: model.ChatCompletionResponse{Choices: choices, Metadata: map[string]any{"degraded": true}}, reason: "降级响应"},
+		{name: "degraded empty choices", resp: model.ChatCompletionResponse{Metadata: map[string]any{"degraded": true, "upstreamError": upstreamError}}, reason: "降级响应"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			runtime := newGenerationTestRuntime(t, evalLLMClientFunc(func(gotCtx context.Context, req model.ChatCompletionRequest) (model.ChatCompletionResponse, error) {
+				if gotCtx != ctx {
+					t.Error("generation must forward its context to the model client")
+				}
+				return tc.resp, tc.err
+			}))
+			answer, latency, err := runtime.generation(ctx, "测试问题", []offline.RetrievedChunkInfo{{Text: "本地合成证据。"}})
+			if err == nil || !strings.Contains(err.Error(), tc.reason) || answer != "" {
+				t.Fatalf("expected explicit %s error without an answer, got answer=%q err=%v", tc.reason, answer, err)
+			}
+			for _, sensitive := range []string{privateURL, privateKey, upstreamError} {
+				if strings.Contains(err.Error(), sensitive) {
+					t.Fatalf("generation error leaked sensitive upstream details: %v", err)
+				}
+			}
+			if latency < 0 {
+				t.Fatalf("unexpected latency: %v", latency)
+			}
+		})
+	}
+}
+
+func TestRealEvalGenerationWithLocalHTTPModel(t *testing.T) {
+	const modelAnswer = "由本地 HTTP 模型 stub 生成的答案。"
+	const evidence = "本地合成检索证据，不是模型答案。"
+	const privateKey = "sk-http-stub-secret"
+	for _, tc := range []struct {
+		name    string
+		status  int
+		body    string
+		wantErr bool
+	}{
+		{name: "success", status: http.StatusOK, body: `{"message":{"role":"assistant","content":"  ` + modelAnswer + `  "},"done":true}`},
+		{name: "upstream error", status: http.StatusBadRequest, body: `{"error":"raw upstream https://private-model.invalid key=` + privateKey + `"}`, wantErr: true},
+		{name: "empty content", status: http.StatusOK, body: `{"message":{"role":"assistant","content":""}}`, wantErr: true},
+		{name: "malformed response", status: http.StatusOK, body: `not json`, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				requests.Add(1)
+				if req.Method != http.MethodPost || req.URL.Path != "/api/chat" {
+					t.Errorf("unexpected model request: %s %s", req.Method, req.URL.Path)
+				}
+				var payload struct {
+					Messages []model.ChatMessage `json:"messages"`
+				}
+				if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+					t.Errorf("decode model request: %v", err)
+				} else if len(payload.Messages) != 1 || !strings.Contains(payload.Messages[0].Content, "测试问题") || !strings.Contains(payload.Messages[0].Content, evidence) {
+					t.Errorf("model request lost question or evidence: %#v", payload)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			runtime := newGenerationTestRuntime(t, service.NewLLMService())
+			runtime.overrides.evalChatBaseURL = server.URL
+			answer, _, err := runtime.generation(context.Background(), "测试问题", []offline.RetrievedChunkInfo{{Text: evidence}})
+			if requests.Load() == 0 {
+				t.Fatal("real LLM mode did not call the local model stub")
+			}
+			if tc.wantErr {
+				if err == nil || answer != "" {
+					t.Fatalf("expected model failure without summary fallback, got answer=%q err=%v", answer, err)
+				}
+				for _, sensitive := range []string{server.URL, privateKey, "https://private-model.invalid", "raw upstream"} {
+					if strings.Contains(err.Error(), sensitive) {
+						t.Fatalf("generation error leaked upstream details: %v", err)
+					}
+				}
+			} else if err != nil || answer != modelAnswer {
+				t.Fatalf("expected model content, got answer=%q err=%v", answer, err)
+			}
+		})
+	}
+}
+
+type evalLLMClientFunc func(context.Context, model.ChatCompletionRequest) (model.ChatCompletionResponse, error)
+
+func (f evalLLMClientFunc) ChatWithContext(ctx context.Context, req model.ChatCompletionRequest) (model.ChatCompletionResponse, error) {
+	return f(ctx, req)
+}
+
+func newGenerationTestRuntime(t *testing.T, client evalLLMClient) *realEvalRuntime {
+	t.Helper()
+	// No state store or Qdrant; all service paths are isolated temporary directories.
+	appService := service.NewAppService(nil, nil, nil, model.ServerConfig{
+		StagingDir:        t.TempDir(),
+		IndexedContentDir: t.TempDir(),
+		OllamaBaseURL:     "http://127.0.0.1:1",
+	})
+	return &realEvalRuntime{appService: appService, llmService: client, realLLM: true}
 }
 
 func TestParseOptionalBool(t *testing.T) {

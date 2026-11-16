@@ -1,9 +1,13 @@
 package service
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"ai-localbase/internal/model"
@@ -740,6 +744,202 @@ func TestListEvalRunsAndDeleteDatasetCleanup(t *testing.T) {
 	}
 	if len(service.ListEvalRuns("kb-2", "")) != 1 {
 		t.Fatalf("expected unrelated runs preserved")
+	}
+}
+
+func TestEvalRunComparisonFingerprint(t *testing.T) {
+	newFixture := func() (*AppService, model.EvalDataset) {
+		return &AppService{state: &model.AppState{
+				Config: model.AppConfig{
+					Embedding: model.EmbeddingConfig{Provider: "ollama", BaseURL: "http://localhost:11434", Model: "embed", APIKey: "secret-embedding"},
+					Chat:      model.ChatConfig{Provider: "ollama", BaseURL: "http://localhost:11434", Model: "chat", APIKey: "secret-chat"},
+				},
+				KnowledgeBases: map[string]model.KnowledgeBase{
+					"kb-1": {ID: "kb-1", Documents: []model.Document{
+						{ID: "doc-1", Status: "indexed", Checksum: "checksum-1", IndexFence: "fence-1", ChunkCount: 2},
+						{ID: "doc-2", Status: "indexed", Checksum: "checksum-2", IndexFence: "fence-2", ChunkCount: 3},
+					}},
+					"kb-2": {ID: "kb-2", Documents: []model.Document{{ID: "other", Status: "indexed"}}},
+				},
+			}}, model.EvalDataset{ID: "eval-1", KnowledgeBaseID: "kb-1", Items: []model.EvalGroundTruthCase{
+				{ID: "case-1", Question: "示例功能是什么？", Answer: "检索", AnswerSnippets: []string{"检索"}, SourceDocuments: []model.EvalSourceDocument{{DocumentID: "doc-1"}}},
+				{ID: "disabled", Question: "停用问题", Disabled: true},
+			}}
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*AppService, *model.EvalDataset)
+		equal  bool
+	}{
+		{"question", func(_ *AppService, d *model.EvalDataset) { d.Items[0].Question = "另一个问题" }, false},
+		{"answer", func(_ *AppService, d *model.EvalDataset) { d.Items[0].Answer = "新答案" }, false},
+		{"source", func(_ *AppService, d *model.EvalDataset) { d.Items[0].SourceDocuments[0].DocumentID = "doc-2" }, false},
+		{"index fence", func(s *AppService, _ *model.EvalDataset) {
+			s.state.KnowledgeBases["kb-1"].Documents[1].IndexFence = "rebuilt"
+		}, false},
+		{"checksum", func(s *AppService, _ *model.EvalDataset) {
+			s.state.KnowledgeBases["kb-1"].Documents[0].Checksum = "changed"
+		}, false},
+		{"excluded document", func(s *AppService, _ *model.EvalDataset) {
+			s.state.KnowledgeBases["kb-1"].Documents[1].DeletionPending = true
+		}, false},
+		{"embedding", func(s *AppService, _ *model.EvalDataset) { s.state.Config.Embedding.Model = "embed-v2" }, false},
+		{"rewrite model", func(s *AppService, _ *model.EvalDataset) { s.state.Config.Chat.Model = "chat-v2" }, false},
+		{"disabled case", func(_ *AppService, d *model.EvalDataset) { d.Items[1].Question = "停用问题变更" }, true},
+		{"review notes", func(_ *AppService, d *model.EvalDataset) {
+			d.Items[0].Notes = "复核备注"
+			d.Items[0].ReviewStatus = "reviewed"
+		}, true},
+		{"credential rotation", func(s *AppService, _ *model.EvalDataset) {
+			s.state.Config.Embedding.APIKey = "rotated"
+			s.state.Config.Chat.APIKey = "rotated"
+		}, true},
+		{"unrelated scope", func(s *AppService, _ *model.EvalDataset) {
+			s.state.KnowledgeBases["kb-2"].Documents[0].IndexFence = "rebuilt"
+		}, true},
+		{"document order", func(s *AppService, _ *model.EvalDataset) {
+			docs := s.state.KnowledgeBases["kb-1"].Documents
+			docs[0], docs[1] = docs[1], docs[0]
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, dataset := newFixture()
+			before := s.evalRunComparisonFingerprint(dataset, false)
+			if !strings.HasPrefix(before, "web-retrieval-v1:") || len(before) != len("web-retrieval-v1:")+64 {
+				t.Fatalf("expected opaque versioned fingerprint, got %q", before)
+			}
+			tc.change(s, &dataset)
+			after := s.evalRunComparisonFingerprint(dataset, false)
+			if (before == after) != tc.equal {
+				t.Fatalf("fingerprint equality = %v, want %v", before == after, tc.equal)
+			}
+		})
+	}
+	s, dataset := newFixture()
+	if s.evalRunComparisonFingerprint(dataset, false) == s.evalRunComparisonFingerprint(dataset, true) {
+		t.Fatal("including disabled cases must change the sample snapshot")
+	}
+	dataset.DocumentID = "doc-1"
+	before := s.evalRunComparisonFingerprint(dataset, false)
+	s.state.KnowledgeBases["kb-1"].Documents[1].IndexFence = "rebuilt"
+	if before != s.evalRunComparisonFingerprint(dataset, false) {
+		t.Fatal("document scope must exclude other documents")
+	}
+	dataset.DocumentID = "missing"
+	if s.evalRunComparisonFingerprint(dataset, false) != "" {
+		t.Fatal("invalid scope must not receive a comparison fingerprint")
+	}
+}
+
+func TestEvalRunPinsAutomaticSearchMode(t *testing.T) {
+	for _, changeIndex := range []bool{false, true} {
+		name := "default mode changes"
+		if changeIndex {
+			name = "index changes"
+		}
+		t.Run(name, func(t *testing.T) {
+			var service *AppService
+			var changeMode sync.Once
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case req.URL.Path == "/api/embed":
+					_ = json.NewEncoder(w).Encode(map[string]any{"embeddings": [][]float64{{0.1}}})
+				case strings.HasSuffix(req.URL.Path, "/points/query"), strings.HasSuffix(req.URL.Path, "/points/search"):
+					changeMode.Do(func() {
+						service.state.Mu.Lock()
+						service.state.Config.Retrieval.DefaultSearchMode = "hybrid"
+						if changeIndex {
+							service.state.KnowledgeBases["kb-1"].Documents[0].IndexFence = "changed-during-run"
+						}
+						service.state.Mu.Unlock()
+					})
+					if strings.HasSuffix(req.URL.Path, "/points/query") {
+						_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"points": []any{}}})
+					} else {
+						_ = json.NewEncoder(w).Encode(map[string]any{"result": []any{}})
+					}
+				case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/collections/"):
+					_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"config": map[string]any{"params": map[string]any{"vectors": map[string]any{"size": 1, "distance": "Cosine"}}}}})
+				default:
+					t.Errorf("unexpected stub request: %s %s", req.Method, req.URL.Path)
+					http.NotFound(w, req)
+				}
+			}))
+			defer server.Close()
+			embedding := model.EmbeddingModelConfig{Provider: "ollama", BaseURL: server.URL, Model: "synthetic-embedding"}
+			service = &AppService{
+				state: &model.AppState{
+					Config: model.AppConfig{
+						Embedding: model.EmbeddingConfig{Provider: embedding.Provider, BaseURL: embedding.BaseURL, Model: embedding.Model},
+						Retrieval: model.RetrievalConfig{DefaultSearchMode: "dense", HybridSearchEnabled: true},
+					},
+					KnowledgeBases: map[string]model.KnowledgeBase{"kb-1": {ID: "kb-1", Documents: []model.Document{{
+						ID: "doc-1", Status: "indexed", ChunkCount: 1, EmbeddingFingerprint: embeddingConfigFingerprint(embedding, 1),
+					}}}},
+					EvalDatasets: map[string]model.EvalDataset{"eval-1": {ID: "eval-1", KnowledgeBaseID: "kb-1", Items: []model.EvalGroundTruthCase{
+						{ID: "case-1", Question: "合成检索问题甲"},
+						{ID: "case-2", Question: "合成检索问题乙"},
+					}}},
+				},
+				store:  NewAppStateStore(filepath.Join(t.TempDir(), "state.json")),
+				rag:    NewRagService(),
+				qdrant: NewQdrantService(model.ServerConfig{QdrantURL: server.URL, QdrantVectorSize: 1, QdrantCollectionPrefix: "synthetic"}),
+			}
+			run, err := service.RunEvalDataset("eval-1", model.RunEvalDatasetRequest{SearchMode: "auto"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if service.currentRetrievalConfig().DefaultSearchMode != "hybrid" {
+				t.Fatal("stub did not change the default mode during retrieval")
+			}
+			if run.SearchMode != "dense" || len(run.Cases) != 2 {
+				t.Fatalf("automatic mode was not pinned for the entire run: %+v", run)
+			}
+			if changeIndex {
+				if run.ComparisonFingerprint != "" || !strings.Contains(run.ComparisonUnavailableReason, "发生变化") {
+					t.Fatalf("mid-run index change must invalidate comparison: %+v", run)
+				}
+			} else if run.ComparisonFingerprint == "" {
+				t.Fatal("changing only the default mode must not affect the pinned strategy")
+			}
+		})
+	}
+}
+
+func TestEvalRunComparisonMetadataPersists(t *testing.T) {
+	store := NewAppStateStore(filepath.Join(t.TempDir(), "state.json"))
+	service := &AppService{
+		state: &model.AppState{
+			KnowledgeBases: map[string]model.KnowledgeBase{"kb-1": {ID: "kb-1"}},
+			EvalDatasets: map[string]model.EvalDataset{
+				"eval-1": {ID: "eval-1", KnowledgeBaseID: "kb-1", Items: []model.EvalGroundTruthCase{{ID: "case-1", Question: "示例功能是什么？"}}},
+			},
+		},
+		store: store,
+		rag:   NewRagService(),
+	}
+	run, err := service.RunEvalDataset("eval-1", model.RunEvalDatasetRequest{TopK: 5, QueryRewriteMaxVariants: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.ComparisonFingerprint == "" || run.TopK != 5 || run.QueryRewriteMaxVariants != 2 || run.ComparisonUnavailableReason != "" {
+		t.Fatalf("unexpected run snapshot: %+v", run)
+	}
+	summary := service.ListEvalRuns("kb-1", "eval-1")[0]
+	if summary.ComparisonFingerprint != run.ComparisonFingerprint || summary.TopK != 5 || summary.QueryRewriteMaxVariants != 2 {
+		t.Fatalf("summary lost snapshot: %+v", summary)
+	}
+	persisted, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted.EvalRuns[run.RunID].ComparisonFingerprint != run.ComparisonFingerprint {
+		t.Fatal("persisted run lost comparison fingerprint")
+	}
+	legacy := evalRunSummary(model.RunEvalDatasetResponse{RunID: "legacy"})
+	if legacy.ComparisonFingerprint != "" {
+		t.Fatal("legacy run must not acquire today's snapshot")
 	}
 }
 

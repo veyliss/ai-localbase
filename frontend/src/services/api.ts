@@ -581,6 +581,10 @@ export interface RunEvalDatasetResponse {
   searchMode: string
   rerankStrategy: string
   queryRewriteUsed: boolean
+  topK?: number
+  queryRewriteMaxVariants?: number
+  comparisonFingerprint?: string
+  comparisonUnavailableReason?: string
   startedAt: string
   elapsedMs: number
   metrics: EvalRunMetrics

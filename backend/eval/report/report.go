@@ -11,13 +11,22 @@ import (
 	"ai-localbase/eval/offline"
 )
 
+type GenerationMode string
+
+const (
+	GenerationModeMock             GenerationMode = "mock"
+	GenerationModeRetrievalSummary GenerationMode = "retrieval_summary"
+	GenerationModeLLM              GenerationMode = "llm"
+)
+
 // Report 完整评估报告
 type Report struct {
-	RunID       string       `json:"run_id"`
-	RunAt       time.Time    `json:"run_at"`
-	DatasetPath string       `json:"dataset_path"`
-	Metrics     Metrics      `json:"metrics"`
-	Cases       []CaseReport `json:"cases"`
+	RunID          string         `json:"run_id"`
+	RunAt          time.Time      `json:"run_at"`
+	DatasetPath    string         `json:"dataset_path"`
+	GenerationMode GenerationMode `json:"generation_mode"`
+	Metrics        Metrics        `json:"metrics"`
+	Cases          []CaseReport   `json:"cases"`
 }
 
 // Metrics 报告中的聚合指标
@@ -177,7 +186,21 @@ func (r *Report) WriteMarkdown(path string) error {
 	var md strings.Builder
 	md.WriteString("# RAG 评估报告\n")
 	md.WriteString(fmt.Sprintf("运行时间: %s\n", r.RunAt.Format("2006-01-02 15:04:05")))
-	md.WriteString(fmt.Sprintf("数据集: %s\n\n", r.DatasetPath))
+	md.WriteString(fmt.Sprintf("数据集: %s\n", r.DatasetPath))
+	switch r.GenerationMode {
+	case GenerationModeMock:
+		md.WriteString("生成模式: 模拟 (mock)\n\n")
+		md.WriteString("模拟输出仅用于验证评测流程，不代表真实 LLM 答案质量。\n\n")
+	case GenerationModeRetrievalSummary:
+		md.WriteString("生成模式: 检索摘要 (retrieval_summary)\n\n")
+		md.WriteString("答案来自检索证据的确定性摘要，未调用真实 LLM；生成侧指标仅评价摘要输出，不代表模型答案正确率。\n\n")
+	case GenerationModeLLM:
+		md.WriteString("生成模式: 真实LLM (llm)\n\n")
+		md.WriteString("生成侧指标基于真实 LLM 输出；调用失败作为错误记录，不使用摘要替代。\n\n")
+	default:
+		md.WriteString("生成模式: 未记录或未知，无法判定\n\n")
+	}
+	md.WriteString("命中率等召回层指标仅衡量检索；Faithfulness 等生成侧指标是启发式证据检查，不等同于模型答案正确率。\n\n")
 
 	md.WriteString("## 聚合指标\n")
 	md.WriteString("| 指标 | 值 |\n")

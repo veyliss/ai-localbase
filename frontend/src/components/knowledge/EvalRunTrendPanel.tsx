@@ -1,6 +1,7 @@
 import React from 'react'
 import type { EvalRunSummary } from '../../services/api'
 import AppIcon from '../common/AppIcon'
+import { getComparableEvalRuns } from './evalRunComparison'
 
 interface EvalRunTrendPanelProps {
   runs: EvalRunSummary[]
@@ -26,7 +27,7 @@ const evalStrategyLabel = (run?: EvalRunSummary | null) => (
 )
 
 const evalRunModeLabel = (run: EvalRunSummary) => (
-  `${searchModeLabel(run.searchMode)} · ${evalStrategyLabel(run)}`
+  `${searchModeLabel(run.searchMode)} · ${evalStrategyLabel(run)}${run.topK ? ` · Top K ${run.topK}` : ''}${run.queryRewriteUsed && run.queryRewriteMaxVariants ? ` · 改写上限 ${run.queryRewriteMaxVariants}` : ''}`
 )
 
 const formatDateTime = (value: string) => {
@@ -64,8 +65,8 @@ const evalTrendInsights = (latest: EvalRunSummary | null, previous: EvalRunSumma
   if (metrics.mrr < 0.45) insights.push('MRR 偏低，命中文档排序靠后，可尝试语义重排或混合检索。')
   else if (mrrDelta !== null && mrrDelta > 0.02) insights.push('MRR 有提升，当前排序策略较上一轮更有效。')
 
-  if (metrics.lowConfidence > 0) insights.push(`存在 ${metrics.lowConfidence} 条低置信结果，建议复核答案证据。`)
-  if (metrics.evidenceSupportRate < 0.85) insights.push('证据支撑不足，关注上下文压缩、引用片段和答案支撑关系。')
+  if (metrics.lowConfidence > 0) insights.push(`存在 ${metrics.lowConfidence} 条低置信结果，建议复核检索证据。`)
+  if (metrics.evidenceSupportRate < 0.85) insights.push('检索片段未充分覆盖预期答案证据，建议复核召回范围和切分质量。')
   if (metrics.latencyP95Ms > 8000) insights.push('P95 延迟较高，建议检查改写、重排和模型调用耗时。')
   if (metrics.citationMismatchCount > 0) insights.push(`存在 ${metrics.citationMismatchCount} 条引用不准结果。`)
   if (metrics.evidenceGateAffectedCases > 0) insights.push(`证据门控影响 ${metrics.evidenceGateAffectedCases} 条用例，共移除 ${metrics.evidenceGateDroppedCount} 个片段；请重点复核门控误杀。`)
@@ -130,7 +131,12 @@ const EvalRunTrendPanel: React.FC<EvalRunTrendPanelProps> = ({
 }) => {
   const safeRuns = Array.isArray(runs) ? runs : []
   const latest = safeRuns[0] ?? null
-  const previous = safeRuns[1] ?? null
+  const comparableRuns = getComparableEvalRuns(safeRuns)
+  const previous = comparableRuns[1] ?? null
+  const comparisonNotice = latest?.comparisonUnavailableReason
+    || (!latest?.comparisonFingerprint ? '缺少评测快照，无法验证可比性；仅展示原始结果。'
+      : !previous ? '暂无同条件历史运行，不显示涨跌结论。'
+        : `与同样本、同索引、同模型快照的上次运行比较；${safeRuns.length - comparableRuns.length} 次不同条件运行仅保留在历史中。`)
   const hitRateDelta = latest && previous ? latest.metrics.hitRate - previous.metrics.hitRate : null
   const mrrDelta = latest && previous ? latest.metrics.mrr - previous.metrics.mrr : null
   const insights = evalTrendInsights(latest, previous)
@@ -141,7 +147,7 @@ const EvalRunTrendPanel: React.FC<EvalRunTrendPanelProps> = ({
       <div className="kb-panel-section-head">
         <div>
           <h3>质量趋势</h3>
-          <p>{safeRuns.length} 次评估运行 · 对比检索质量、证据支撑和延迟变化</p>
+          <p>{safeRuns.length} 次检索评估 · 不代表生成答案正确率</p>
         </div>
         <button
           aria-label="刷新质量趋势"
@@ -165,7 +171,7 @@ const EvalRunTrendPanel: React.FC<EvalRunTrendPanelProps> = ({
         <>
           <div className="kb-eval-latest-context">
             <span>最新策略</span>
-            <strong>{searchModeLabel(latest?.searchMode)} · {evalStrategyLabel(latest)}</strong>
+            <strong>{latest ? evalRunModeLabel(latest) : '-'}</strong>
             <span>{formatDateTime(latest?.startedAt ?? '')}</span>
           </div>
 
@@ -192,7 +198,10 @@ const EvalRunTrendPanel: React.FC<EvalRunTrendPanelProps> = ({
             </div>
           </dl>
 
-          <TrendChart runs={safeRuns} />
+          <div aria-label="评测可比性说明" className="kb-eval-trend-empty">
+            {comparisonNotice} 延迟仍受缓存和运行环境影响。
+          </div>
+          {comparableRuns.length > 1 && <TrendChart runs={comparableRuns} />}
 
           {insights.length > 0 && (
             <div aria-label="质量趋势诊断建议" className="kb-eval-trend-insights">

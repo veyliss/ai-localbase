@@ -750,32 +750,40 @@ type EvalRunCaseResult struct {
 }
 
 type RunEvalDatasetResponse struct {
-	RunID            string              `json:"runId"`
-	DatasetID        string              `json:"datasetId"`
-	DatasetName      string              `json:"datasetName"`
-	KnowledgeBaseID  string              `json:"knowledgeBaseId,omitempty"`
-	DocumentID       string              `json:"documentId,omitempty"`
-	SearchMode       string              `json:"searchMode"`
-	RerankStrategy   string              `json:"rerankStrategy"`
-	QueryRewriteUsed bool                `json:"queryRewriteUsed"`
-	StartedAt        string              `json:"startedAt"`
-	ElapsedMs        int64               `json:"elapsedMs"`
-	Metrics          EvalRunMetrics      `json:"metrics"`
-	Cases            []EvalRunCaseResult `json:"cases"`
+	RunID                       string              `json:"runId"`
+	DatasetID                   string              `json:"datasetId"`
+	DatasetName                 string              `json:"datasetName"`
+	KnowledgeBaseID             string              `json:"knowledgeBaseId,omitempty"`
+	DocumentID                  string              `json:"documentId,omitempty"`
+	SearchMode                  string              `json:"searchMode"`
+	RerankStrategy              string              `json:"rerankStrategy"`
+	QueryRewriteUsed            bool                `json:"queryRewriteUsed"`
+	TopK                        int                 `json:"topK,omitempty"`
+	QueryRewriteMaxVariants     int                 `json:"queryRewriteMaxVariants,omitempty"`
+	ComparisonFingerprint       string              `json:"comparisonFingerprint,omitempty"`
+	ComparisonUnavailableReason string              `json:"comparisonUnavailableReason,omitempty"`
+	StartedAt                   string              `json:"startedAt"`
+	ElapsedMs                   int64               `json:"elapsedMs"`
+	Metrics                     EvalRunMetrics      `json:"metrics"`
+	Cases                       []EvalRunCaseResult `json:"cases"`
 }
 
 type EvalRunSummary struct {
-	RunID            string         `json:"runId"`
-	DatasetID        string         `json:"datasetId"`
-	DatasetName      string         `json:"datasetName"`
-	KnowledgeBaseID  string         `json:"knowledgeBaseId,omitempty"`
-	DocumentID       string         `json:"documentId,omitempty"`
-	SearchMode       string         `json:"searchMode"`
-	RerankStrategy   string         `json:"rerankStrategy"`
-	QueryRewriteUsed bool           `json:"queryRewriteUsed"`
-	StartedAt        string         `json:"startedAt"`
-	ElapsedMs        int64          `json:"elapsedMs"`
-	Metrics          EvalRunMetrics `json:"metrics"`
+	RunID                       string         `json:"runId"`
+	DatasetID                   string         `json:"datasetId"`
+	DatasetName                 string         `json:"datasetName"`
+	KnowledgeBaseID             string         `json:"knowledgeBaseId,omitempty"`
+	DocumentID                  string         `json:"documentId,omitempty"`
+	SearchMode                  string         `json:"searchMode"`
+	RerankStrategy              string         `json:"rerankStrategy"`
+	QueryRewriteUsed            bool           `json:"queryRewriteUsed"`
+	TopK                        int            `json:"topK,omitempty"`
+	QueryRewriteMaxVariants     int            `json:"queryRewriteMaxVariants,omitempty"`
+	ComparisonFingerprint       string         `json:"comparisonFingerprint,omitempty"`
+	ComparisonUnavailableReason string         `json:"comparisonUnavailableReason,omitempty"`
+	StartedAt                   string         `json:"startedAt"`
+	ElapsedMs                   int64          `json:"elapsedMs"`
+	Metrics                     EvalRunMetrics `json:"metrics"`
 }
 
 type EvalRunListResponse struct {

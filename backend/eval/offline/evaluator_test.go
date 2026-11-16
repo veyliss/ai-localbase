@@ -3,6 +3,7 @@ package offline
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -92,5 +93,93 @@ func TestEvaluatorTreatsExpectedNoAnswerAsCorrect(t *testing.T) {
 	}
 	if results[0].FailureCategory != FailureCategoryNoAnswerConfirmed {
 		t.Fatalf("expected confirmed no-answer category, got %q", results[0].FailureCategory)
+	}
+}
+
+func TestEvaluatorPreservesRetrievalMetricsOnGenerationFailure(t *testing.T) {
+	gt := GroundTruthCase{
+		ID:             "synthetic-hit",
+		Question:       "本地合成问题",
+		Answer:         "目标证据",
+		AnswerSnippets: []string{"目标证据"},
+		SourceDocuments: []SourceDocument{{
+			KnowledgeBaseID: "synthetic-kb",
+			DocumentID:      "synthetic-doc",
+			ChunkID:         "synthetic-chunk",
+		}},
+	}
+	chunks := []RetrievedChunkInfo{
+		{KnowledgeBaseID: "other-kb", DocumentID: "other-doc", ChunkID: "other-chunk", Text: "无关内容"},
+		{KnowledgeBaseID: "synthetic-kb", DocumentID: "synthetic-doc", ChunkID: "synthetic-chunk", Text: "目标证据"},
+	}
+	retrieval := func(context.Context, string) ([]RetrievedChunkInfo, time.Duration, error) {
+		return chunks, 7 * time.Millisecond, nil
+	}
+	generationError := fmt.Errorf("模型调用失败")
+	generation := func(context.Context, string, []RetrievedChunkInfo) (string, time.Duration, error) {
+		return "不应被评估的降级摘要", 11 * time.Millisecond, generationError
+	}
+	evaluator := NewEvaluator(retrieval, generation, EvaluatorConfig{})
+	result, err := evaluator.EvaluateCase(context.Background(), gt)
+	if err == nil || !strings.Contains(err.Error(), "generation failed") {
+		t.Fatalf("expected a generation error, got %v", err)
+	}
+	if result.HitRank != 2 || result.ReciprocalRank != 0.5 || !result.DocumentHit || !result.ChunkHit || !result.AnswerSnippetHit || !result.DirectEvidenceHit {
+		t.Fatalf("generation failure erased retrieval hit information: %#v", result)
+	}
+	if len(result.RetrievedChunks) != 2 || result.RetrievalLatency != 7*time.Millisecond || result.GenerationLatency != 11*time.Millisecond {
+		t.Fatalf("generation failure erased chunks or latencies: %#v", result)
+	}
+	if result.LLMAnswer != "" || result.FaithfulnessEvaluated || result.AnswerClaimCount != 0 {
+		t.Fatalf("failed generation must not be evaluated as an answer: %#v", result)
+	}
+
+	dataset := &Dataset{Cases: []GroundTruthCase{gt}}
+	failedResults, err := evaluator.Run(context.Background(), dataset)
+	if err != nil {
+		t.Fatalf("case generation failures must be reported, not abort the run: %v", err)
+	}
+	if len(failedResults) != 1 || failedResults[0].Error == "" || failedResults[0].FailureCategory != FailureCategoryRuntimeError {
+		t.Fatalf("expected a recorded runtime failure, got %#v", failedResults)
+	}
+	failedMetrics := Aggregate(failedResults, dataset.Cases, 0.5)
+
+	generation = func(context.Context, string, []RetrievedChunkInfo) (string, time.Duration, error) {
+		return "目标证据", 11 * time.Millisecond, nil
+	}
+	successfulResults, err := NewEvaluator(retrieval, generation, EvaluatorConfig{}).Run(context.Background(), dataset)
+	if err != nil {
+		t.Fatalf("run successful generation: %v", err)
+	}
+	successfulMetrics := Aggregate(successfulResults, dataset.Cases, 0.5)
+	if failedMetrics.HitRate != 1 || failedMetrics.DocumentHitRate != 1 || failedMetrics.ChunkHitRate != 1 || failedMetrics.AnswerSnippetHitRate != 1 || failedMetrics.DirectEvidenceHitRate != 1 || failedMetrics.MRR != 0.5 {
+		t.Fatalf("generation failure polluted retrieval metrics: %#v", failedMetrics)
+	}
+	if failedMetrics.HitRate != successfulMetrics.HitRate || failedMetrics.DocumentHitRate != successfulMetrics.DocumentHitRate || failedMetrics.ChunkHitRate != successfulMetrics.ChunkHitRate || failedMetrics.AnswerSnippetHitRate != successfulMetrics.AnswerSnippetHitRate || failedMetrics.DirectEvidenceHitRate != successfulMetrics.DirectEvidenceHitRate || failedMetrics.MRR != successfulMetrics.MRR {
+		t.Fatalf("retrieval metrics changed with generation status: failed=%#v successful=%#v", failedMetrics, successfulMetrics)
+	}
+	if failedMetrics.FaithfulnessEvaluatedCases != 0 || successfulMetrics.FaithfulnessEvaluatedCases != 1 {
+		t.Fatalf("failed generation was counted as an evaluated answer: failed=%#v successful=%#v", failedMetrics, successfulMetrics)
+	}
+}
+
+func TestEvaluatorDoesNotTreatGenerationFailureAsCorrectNoAnswer(t *testing.T) {
+	gt := GroundTruthCase{ID: "synthetic-no-answer", Question: "资料没有答案", AnswerType: "no_answer"}
+	retrieval := func(context.Context, string) ([]RetrievedChunkInfo, time.Duration, error) {
+		return nil, time.Millisecond, nil
+	}
+	generation := func(context.Context, string, []RetrievedChunkInfo) (string, time.Duration, error) {
+		return "无法确认", time.Millisecond, fmt.Errorf("模型调用失败")
+	}
+	results, err := NewEvaluator(retrieval, generation, EvaluatorConfig{}).Run(context.Background(), &Dataset{Cases: []GroundTruthCase{gt}})
+	if err != nil {
+		t.Fatalf("run failed: %v", err)
+	}
+	if results[0].FailureCategory != FailureCategoryRuntimeError || IsNoAnswerCorrect(results[0], gt, 0.5) {
+		t.Fatalf("generation failure was mistaken for a correct abstention: %#v", results[0])
+	}
+	metrics := Aggregate(results, []GroundTruthCase{gt}, 0.5)
+	if metrics.NoAnswerCorrectCases != 0 || metrics.NoAnswerAccuracy != 0 || metrics.FaithfulnessEvaluatedCases != 0 {
+		t.Fatalf("generation failure polluted answer metrics: %#v", metrics)
 	}
 }

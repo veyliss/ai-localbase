@@ -337,7 +337,6 @@ func NewAppServiceWithJobStore(qdrant *QdrantService, store *AppStateStore, chat
 
 	service.reranker = NewEmbeddingReranker(service.rag)
 	if embeddingReranker, ok := service.reranker.(*EmbeddingReranker); ok {
-		embeddingReranker.SetEmbeddingConfigProvider(service.currentEmbeddingConfig)
 		embeddingReranker.SetVectorSizeProvider(service.qdrantVectorSize)
 	}
 
@@ -346,7 +345,7 @@ func NewAppServiceWithJobStore(qdrant *QdrantService, store *AppStateStore, chat
 	}
 
 	llmService := NewLLMService()
-	service.SetQueryRewriter(NewLLMQueryRewriter(llmService, 3))
+	service.SetQueryRewriter(NewLLMQueryRewriter(llmService))
 	if serverConfig.EnableContextCompression {
 		service.SetContextCompressor(NewLLMContextCompressor(llmService, 800))
 	}
@@ -5204,6 +5203,9 @@ func normalizeKnowledgeTemperature(value float64) float64 {
 }
 
 func (s *AppService) resolveEmbeddingConfig(req model.ChatCompletionRequest) model.EmbeddingModelConfig {
+	if req.ModelConfigSnapshot != nil {
+		return req.ModelConfigSnapshot.Embedding
+	}
 	cfg := req.Embedding
 	cfg.Provider = strings.TrimSpace(cfg.Provider)
 	cfg.BaseURL = strings.TrimSpace(cfg.BaseURL)
@@ -5222,6 +5224,9 @@ func (s *AppService) resolveEmbeddingConfig(req model.ChatCompletionRequest) mod
 }
 
 func (s *AppService) resolveChatConfig(req model.ChatCompletionRequest) model.ChatModelConfig {
+	if req.ModelConfigSnapshot != nil {
+		return req.ModelConfigSnapshot.Chat
+	}
 	cfg := req.Config
 	cfg.Provider = strings.TrimSpace(cfg.Provider)
 	cfg.BaseURL = strings.TrimSpace(cfg.BaseURL)
@@ -5659,11 +5664,6 @@ func (s *AppService) SetReranker(reranker SemanticReranker) {
 
 func (s *AppService) SetQueryRewriter(rewriter QueryRewriter) {
 	s.queryRewriter = rewriter
-	if setter, ok := rewriter.(interface {
-		SetChatConfigProvider(func() model.ChatModelConfig)
-	}); ok {
-		setter.SetChatConfigProvider(s.currentChatConfig)
-	}
 }
 
 func (s *AppService) SetSemanticCache(cache *SemanticCache) {
@@ -5920,21 +5920,9 @@ func (s *AppService) retrieveRelevantChunksWithContext(ctx context.Context, req 
 	}
 
 	if s.queryRewriteEnabledForRequest(req) {
-		if setter, ok := s.queryRewriter.(interface {
-			SetChatConfigProvider(func() model.ChatModelConfig)
-		}); ok {
-			setter.SetChatConfigProvider(func() model.ChatModelConfig {
-				return s.resolveChatConfig(req)
-			})
-		}
-		if setter, ok := s.queryRewriter.(interface {
-			SetMaxVariants(int)
-		}); ok {
-			setter.SetMaxVariants(s.queryRewriteMaxVariantsForRequest(req))
-		}
 		history := recentConversationHistory(req.Messages, 3)
 		rewriteStartedAt := time.Now()
-		rewriteResult, err := s.queryRewriter.Rewrite(ctx, query, history)
+		rewriteResult, err := s.queryRewriter.Rewrite(ctx, query, history, s.resolveChatConfig(req), s.queryRewriteMaxVariantsForRequest(req))
 		if err != nil {
 			logRetrievalStageMetrics(req, query, "query_rewrite", rewriteStartedAt, map[string]any{
 				"status": "error",

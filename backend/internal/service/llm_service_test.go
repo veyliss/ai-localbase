@@ -4,14 +4,51 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"ai-localbase/internal/model"
 )
+
+type canceledModelResponseTransport struct {
+	cancel context.CancelFunc
+}
+
+func (transport canceledModelResponseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	transport.cancel()
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(iotest.ErrReader(context.Canceled)),
+		Request:    req,
+	}, nil
+}
+
+func TestChatPreservesCancellationDuringResponseRead(t *testing.T) {
+	for _, provider := range []string{"openai", "ollama"} {
+		t.Run(provider, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			service := &LLMService{client: &http.Client{Transport: canceledModelResponseTransport{cancel: cancel}}}
+			_, err := service.ChatWithContext(ctx, model.ChatCompletionRequest{
+				Messages: []model.ChatMessage{{Role: "user", Content: "synthetic-query"}},
+				Config: model.ChatModelConfig{
+					Provider: provider,
+					BaseURL:  "http://127.0.0.1",
+					Model:    "synthetic-model",
+				},
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected response-read cancellation, got %v", err)
+			}
+		})
+	}
+}
 
 func TestStreamChatWithContextCancelsUpstreamRequest(t *testing.T) {
 	started := make(chan struct{})

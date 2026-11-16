@@ -223,6 +223,9 @@ func (s *LLMService) openAIChat(ctx context.Context, cfg model.ChatModelConfig, 
 
 		respBody, err := io.ReadAll(resp.Body)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			return fmt.Errorf("failed to read model response")
 		}
 
@@ -408,6 +411,9 @@ func (s *LLMService) ollamaChat(ctx context.Context, cfg model.ChatModelConfig, 
 
 		respBody, err := io.ReadAll(resp.Body)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			return fmt.Errorf("failed to read model response")
 		}
 

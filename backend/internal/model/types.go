@@ -495,6 +495,11 @@ type EmbeddingModelConfig struct {
 	APIKey   string `json:"apiKey"`
 }
 
+type ModelConfigSnapshot struct {
+	Chat      ChatModelConfig
+	Embedding EmbeddingModelConfig
+}
+
 type ChatCompletionRequest struct {
 	ConversationID          string               `json:"conversationId"`
 	Model                   string               `json:"model"`
@@ -509,6 +514,7 @@ type ChatCompletionRequest struct {
 	QueryRewriteMaxVariants int                  `json:"queryRewriteMaxVariants,omitempty"`
 	Config                  ChatModelConfig      `json:"config"`
 	Embedding               EmbeddingModelConfig `json:"embedding"`
+	ModelConfigSnapshot     *ModelConfigSnapshot `json:"-"`
 }
 
 type ChatCompletionChoice struct {

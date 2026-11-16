@@ -1,6 +1,8 @@
 package service
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"ai-localbase/internal/model"
@@ -114,6 +116,29 @@ func TestUpdateConfigClearsConfiguredSecretsWhenExplicitlyRequested(t *testing.T
 	}
 	if internal.Embedding.APIKey != "" || internal.Embedding.APIKeyConfigured {
 		t.Fatalf("expected embedding secret to be cleared, got %+v", internal.Embedding)
+	}
+}
+
+func TestModelConfigSnapshotIsInternal(t *testing.T) {
+	request := model.ChatCompletionRequest{
+		ModelConfigSnapshot: &model.ModelConfigSnapshot{
+			Chat:      model.ChatModelConfig{APIKey: "synthetic-captured-chat-secret"},
+			Embedding: model.EmbeddingModelConfig{APIKey: "synthetic-captured-embedding-secret"},
+		},
+	}
+	data, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "synthetic-captured") || strings.Contains(string(data), "ModelConfigSnapshot") {
+		t.Fatalf("internal model snapshot was serialized: %s", data)
+	}
+	var incoming model.ChatCompletionRequest
+	if err := json.Unmarshal([]byte(`{"ModelConfigSnapshot":{"Chat":{"apiKey":"synthetic-injected"}},"modelConfigSnapshot":{"Embedding":{"apiKey":"synthetic-injected"}}}`), &incoming); err != nil {
+		t.Fatal(err)
+	}
+	if incoming.ModelConfigSnapshot != nil {
+		t.Fatal("external input populated the internal model snapshot")
 	}
 }
 

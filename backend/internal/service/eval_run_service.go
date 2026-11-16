@@ -80,7 +80,8 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 		rerankStrategy = s.rerankStrategy()
 	}
 
-	comparisonFingerprint := s.evalRunComparisonFingerprint(dataset, req.IncludeDisabled)
+	comparisonSnapshot := s.evalRunComparisonSnapshot(dataset, req.IncludeDisabled)
+	comparisonFingerprint := comparisonSnapshot.fingerprint
 	comparisonUnavailableReason := ""
 	if comparisonFingerprint == "" {
 		comparisonUnavailableReason = "无法确认评测检索范围，不能验证可比性。"
@@ -127,7 +128,7 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 			debugReq.KnowledgeBaseID = firstEvalSourceKnowledgeBaseID(item)
 		}
 
-		response, err := s.DebugRetrieveWithContext(ctx, debugReq)
+		response, err := s.retrievalBoundary().debugWithModels(ctx, debugReq, comparisonSnapshot.chatConfig, comparisonSnapshot.embeddingConfig)
 		if runSearchMode == "" && strings.TrimSpace(response.SearchMode) != "" {
 			runSearchMode = response.SearchMode
 		}
@@ -205,9 +206,16 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 	return response, nil
 }
 
+type evalRunSnapshot struct {
+	fingerprint     string
+	chatConfig      model.ChatModelConfig
+	embeddingConfig model.EmbeddingModelConfig
+}
+
 type evalIndexSnapshot struct {
 	KnowledgeBaseID      string
 	DocumentID           string
+	DocumentName         string
 	Version              int
 	Checksum             string
 	IndexVersion         int
@@ -219,6 +227,10 @@ type evalIndexSnapshot struct {
 }
 
 func (s *AppService) evalRunComparisonFingerprint(dataset model.EvalDataset, includeDisabled bool) string {
+	return s.evalRunComparisonSnapshot(dataset, includeDisabled).fingerprint
+}
+
+func (s *AppService) evalRunComparisonSnapshot(dataset model.EvalDataset, includeDisabled bool) evalRunSnapshot {
 	items := make([]model.EvalGroundTruthCase, 0, len(dataset.Items))
 	scopes := make(map[string]bool)
 	for _, item := range dataset.Items {
@@ -239,7 +251,7 @@ func (s *AppService) evalRunComparisonFingerprint(dataset model.EvalDataset, inc
 			DocumentID:      dataset.DocumentID,
 		})
 		if err != nil {
-			return ""
+			return evalRunSnapshot{}
 		}
 		for _, id := range ids {
 			scopes[id] = true
@@ -264,6 +276,7 @@ func (s *AppService) evalRunComparisonFingerprint(dataset model.EvalDataset, inc
 			corpus = append(corpus, evalIndexSnapshot{
 				KnowledgeBaseID:      knowledgeBaseID,
 				DocumentID:           document.ID,
+				DocumentName:         document.Name,
 				Version:              document.Version,
 				Checksum:             document.Checksum,
 				IndexVersion:         document.IndexVersion,
@@ -276,6 +289,21 @@ func (s *AppService) evalRunComparisonFingerprint(dataset model.EvalDataset, inc
 		}
 	}
 	s.state.Mu.RUnlock()
+	contextMessageLimit := chat.ContextMessageLimit
+	if contextMessageLimit <= 0 {
+		contextMessageLimit = 12
+	}
+	snapshot := evalRunSnapshot{
+		chatConfig: model.ChatModelConfig{
+			Provider: strings.TrimSpace(chat.Provider), BaseURL: strings.TrimSpace(chat.BaseURL),
+			Model: strings.TrimSpace(chat.Model), APIKey: strings.TrimSpace(chat.APIKey),
+			Temperature: chat.Temperature, ContextMessageLimit: contextMessageLimit,
+		},
+		embeddingConfig: model.EmbeddingModelConfig{
+			Provider: strings.TrimSpace(embedding.Provider), BaseURL: strings.TrimSpace(embedding.BaseURL),
+			Model: strings.TrimSpace(embedding.Model), APIKey: strings.TrimSpace(embedding.APIKey),
+		},
+	}
 	sort.Slice(corpus, func(i, j int) bool {
 		if corpus[i].KnowledgeBaseID != corpus[j].KnowledgeBaseID {
 			return corpus[i].KnowledgeBaseID < corpus[j].KnowledgeBaseID
@@ -312,10 +340,11 @@ func (s *AppService) evalRunComparisonFingerprint(dataset model.EvalDataset, inc
 	}{dataset.ID, dataset.KnowledgeBaseID, dataset.DocumentID, items, knowledgeBaseIDs, corpus, chat, embedding, retrieval,
 		qdrantEndpoint, collectionPrefix, distance, s.qdrantVectorSize(), normalizeEmbeddingBaseURL(s.serverConfig.OllamaBaseURL)})
 	if err != nil {
-		return ""
+		return snapshot
 	}
 	digest := sha256.Sum256(encoded)
-	return "web-retrieval-v1:" + hex.EncodeToString(digest[:])
+	snapshot.fingerprint = "web-retrieval-v2:" + hex.EncodeToString(digest[:])
+	return snapshot
 }
 
 func evalRunSummary(run model.RunEvalDatasetResponse) model.EvalRunSummary {

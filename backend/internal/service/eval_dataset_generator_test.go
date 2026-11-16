@@ -1,11 +1,13 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -780,6 +782,9 @@ func TestEvalRunComparisonFingerprint(t *testing.T) {
 		{"checksum", func(s *AppService, _ *model.EvalDataset) {
 			s.state.KnowledgeBases["kb-1"].Documents[0].Checksum = "changed"
 		}, false},
+		{"document name", func(s *AppService, _ *model.EvalDataset) {
+			s.state.KnowledgeBases["kb-1"].Documents[0].Name = "renamed.md"
+		}, false},
 		{"excluded document", func(s *AppService, _ *model.EvalDataset) {
 			s.state.KnowledgeBases["kb-1"].Documents[1].DeletionPending = true
 		}, false},
@@ -805,7 +810,7 @@ func TestEvalRunComparisonFingerprint(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, dataset := newFixture()
 			before := s.evalRunComparisonFingerprint(dataset, false)
-			if !strings.HasPrefix(before, "web-retrieval-v1:") || len(before) != len("web-retrieval-v1:")+64 {
+			if !strings.HasPrefix(before, "web-retrieval-v2:") || len(before) != len("web-retrieval-v2:")+64 {
 				t.Fatalf("expected opaque versioned fingerprint, got %q", before)
 			}
 			tc.change(s, &dataset)
@@ -828,6 +833,64 @@ func TestEvalRunComparisonFingerprint(t *testing.T) {
 	dataset.DocumentID = "missing"
 	if s.evalRunComparisonFingerprint(dataset, false) != "" {
 		t.Fatal("invalid scope must not receive a comparison fingerprint")
+	}
+}
+
+func TestEvalRunFilenameRoutingSnapshot(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		point := map[string]any{"id": "chunk-1", "score": 0.99, "payload": map[string]any{
+			"chunk_id": "chunk-1", "document_id": "doc-1", "document_name": "plan.md",
+			"knowledge_base_id": "kb-1", "index_fence": "fence-1", "text": "synthetic evidence",
+		}}
+		switch {
+		case req.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"config": map[string]any{"params": map[string]any{"vectors": map[string]any{"size": 1, "distance": "Cosine"}}}}})
+		case strings.HasSuffix(req.URL.Path, "/points/query"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"points": []any{point}}})
+		case strings.HasSuffix(req.URL.Path, "/points/search"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": []any{point}})
+		default:
+			t.Errorf("unexpected synthetic request: %s %s", req.Method, req.URL.Path)
+			http.NotFound(w, req)
+		}
+	}))
+	defer server.Close()
+
+	for _, excluded := range []model.Document{
+		{Status: "processing"}, {Status: "failed"}, {Status: "indexed", DeletionPending: true},
+	} {
+		t.Run(excluded.Status+"-"+strconv.FormatBool(excluded.DeletionPending), func(t *testing.T) {
+			service := &AppService{
+				state: &model.AppState{KnowledgeBases: map[string]model.KnowledgeBase{
+					"kb-1": {ID: "kb-1", Documents: []model.Document{{ID: "doc-1", Name: "plan.md", Status: "indexed", Checksum: "original", IndexFence: "fence-1", ChunkCount: 1}}},
+				}},
+				qdrant: NewQdrantService(model.ServerConfig{QdrantURL: server.URL, QdrantVectorSize: 1, QdrantCollectionPrefix: "synthetic"}),
+			}
+			dataset := model.EvalDataset{ID: "eval-1", KnowledgeBaseID: "kb-1", Items: []model.EvalGroundTruthCase{{ID: "case-1", Question: "plan.md"}}}
+			req := model.ChatCompletionRequest{KnowledgeBaseID: "kb-1"}
+			before := service.evalRunComparisonFingerprint(dataset, false)
+			baseline, err := service.collectCandidates(t.Context(), []string{"kb-1"}, req, []float64{0.1}, 5, false, "plan.md")
+			if err != nil || len(baseline) != 1 {
+				t.Fatalf("synthetic baseline candidates=%d error=%v", len(baseline), err)
+			}
+			excluded.ID, excluded.Name, excluded.Checksum = "new-doc", "plan.md", "different-content"
+			kb := service.state.KnowledgeBases["kb-1"]
+			kb.Documents = append([]model.Document{excluded}, kb.Documents...)
+			service.state.KnowledgeBases["kb-1"] = kb
+			if service.evalRunComparisonFingerprint(dataset, false) != before {
+				t.Fatal("unretrievable documents must not change the snapshot")
+			}
+			for _, query := range []string{"plan.md", "plan", "1234567890123.md"} {
+				if got := service.findDocumentByFilename("kb-1", query); got != "doc-1" {
+					t.Fatalf("filename route %q selected %q instead of the indexed document", query, got)
+				}
+			}
+			after, err := service.collectCandidates(t.Context(), []string{"kb-1"}, req, []float64{0.1}, 5, false, "plan.md")
+			if err != nil || len(after) != 1 || after[0].DocumentID != "doc-1" {
+				t.Fatalf("unretrievable same-name document changed retrieval: candidates=%+v error=%v", after, err)
+			}
+		})
 	}
 }
 
@@ -902,6 +965,124 @@ func TestEvalRunPinsAutomaticSearchMode(t *testing.T) {
 				}
 			} else if run.ComparisonFingerprint == "" {
 				t.Fatal("changing only the default mode must not affect the pinned strategy")
+			}
+		})
+	}
+}
+
+func TestEvalRunPinsModelConfigurationAcrossCases(t *testing.T) {
+	for _, initialAPIKey := range []string{"synthetic-key-a", ""} {
+		t.Run("initial-key="+initialAPIKey, func(t *testing.T) {
+			var service *AppService
+			var usedModels, authHeaders, embeddingAuthHeaders []string
+			var mu sync.Mutex
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case strings.HasSuffix(req.URL.Path, "/chat/completions"):
+					var payload struct {
+						Model string `json:"model"`
+					}
+					if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+						t.Error(err)
+						return
+					}
+					mu.Lock()
+					usedModels = append(usedModels, payload.Model)
+					authHeaders = append(authHeaders, req.Header.Get("Authorization"))
+					requestCount := len(usedModels)
+					mu.Unlock()
+					service.state.Mu.Lock()
+					if requestCount == 1 {
+						service.state.Config.Chat.Model = "synthetic-b"
+						service.state.Config.Chat.APIKey = "synthetic-key-b"
+						service.state.Config.Embedding.APIKey = "synthetic-key-b"
+						service.state.Config.Chat.Temperature = 0.9
+					} else {
+						service.state.Config.Chat.Model = "synthetic-a"
+						service.state.Config.Chat.APIKey = initialAPIKey
+						service.state.Config.Embedding.APIKey = initialAPIKey
+						service.state.Config.Chat.Temperature = 0.3
+					}
+					service.state.Mu.Unlock()
+					_ = json.NewEncoder(w).Encode(map[string]any{"id": "synthetic", "model": payload.Model, "choices": []any{map[string]any{
+						"message": map[string]any{"role": "assistant", "content": "synthetic rewritten query"}, "finish_reason": "stop",
+					}}})
+				case strings.HasSuffix(req.URL.Path, "/embeddings"):
+					var payload openAIEmbeddingRequest
+					if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+						t.Error(err)
+						return
+					}
+					mu.Lock()
+					embeddingAuthHeaders = append(embeddingAuthHeaders, req.Header.Get("Authorization"))
+					mu.Unlock()
+					data := make([]map[string]any, len(payload.Input))
+					for index := range data {
+						data[index] = map[string]any{"index": index, "embedding": []float64{0.1}}
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+				case strings.HasSuffix(req.URL.Path, "/points/query"):
+					_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"points": []any{}}})
+				case strings.HasSuffix(req.URL.Path, "/points/search"):
+					_ = json.NewEncoder(w).Encode(map[string]any{"result": []any{}})
+				case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/collections/"):
+					_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"config": map[string]any{"params": map[string]any{"vectors": map[string]any{"size": 1, "distance": "Cosine"}}}}})
+				default:
+					t.Errorf("unexpected synthetic request: %s %s", req.Method, req.URL.Path)
+					http.NotFound(w, req)
+				}
+			}))
+			defer server.Close()
+			embedding := model.EmbeddingModelConfig{Provider: "openai", BaseURL: server.URL, Model: "synthetic-embedding", APIKey: initialAPIKey}
+			dataset := model.EvalDataset{ID: "eval-models", KnowledgeBaseID: "kb-1", Items: []model.EvalGroundTruthCase{
+				{ID: "case-a", Question: "合成检索问题甲"}, {ID: "case-b", Question: "合成检索问题乙"},
+			}}
+			service = &AppService{
+				state: &model.AppState{
+					Config: model.AppConfig{
+						Chat:      model.ChatConfig{Provider: "openai", BaseURL: server.URL, Model: "synthetic-a", APIKey: initialAPIKey, Temperature: 0.3},
+						Embedding: model.EmbeddingConfig{Provider: embedding.Provider, BaseURL: embedding.BaseURL, Model: embedding.Model, APIKey: initialAPIKey},
+					},
+					KnowledgeBases: map[string]model.KnowledgeBase{"kb-1": {ID: "kb-1", Documents: []model.Document{{ID: "doc-1", Status: "indexed", ChunkCount: 1, EmbeddingFingerprint: embeddingConfigFingerprint(embedding, 1)}}}},
+					EvalDatasets:   map[string]model.EvalDataset{dataset.ID: dataset},
+				},
+				store:         NewAppStateStore(filepath.Join(t.TempDir(), "state.json")),
+				rag:           NewRagService(),
+				qdrant:        NewQdrantService(model.ServerConfig{QdrantURL: server.URL, QdrantVectorSize: 1, QdrantCollectionPrefix: "synthetic"}),
+				queryRewriter: NewLLMQueryRewriter(NewLLMService()),
+			}
+			service.rag.SetQdrantService(service.qdrant)
+			before := service.evalRunComparisonSnapshot(dataset, false)
+			if before.chatConfig.ContextMessageLimit != 12 || before.embeddingConfig != embedding {
+				t.Fatalf("snapshot differs from runtime model defaults: %+v", before)
+			}
+			enabled := true
+			run, err := service.RunEvalDatasetWithContext(context.Background(), dataset.ID, model.RunEvalDatasetRequest{SearchMode: "dense", EnableQueryRewrite: &enabled, QueryRewriteMaxVariants: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.Join(usedModels, ",") != "synthetic-a,synthetic-a" {
+				t.Fatalf("run mixed model configurations: %v", usedModels)
+			}
+			expectedAuth := ""
+			if initialAPIKey != "" {
+				expectedAuth = "Bearer " + initialAPIKey
+			}
+			if len(embeddingAuthHeaders) == 0 {
+				t.Fatal("embedding requests did not reach the local HTTP server")
+			}
+			for _, headers := range [][]string{authHeaders, embeddingAuthHeaders} {
+				for _, header := range headers {
+					if header != expectedAuth {
+						t.Fatalf("run changed captured model credentials: got %q, want %q", header, expectedAuth)
+					}
+				}
+			}
+			if run.ComparisonFingerprint == "" || run.ComparisonFingerprint != before.fingerprint || run.ComparisonUnavailableReason != "" {
+				t.Fatalf("fixed-model run did not retain its resource snapshot: %+v", run)
 			}
 		})
 	}

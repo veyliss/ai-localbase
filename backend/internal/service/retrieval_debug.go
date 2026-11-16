@@ -34,22 +34,9 @@ func (s *AppService) debugRetrieveVerboseWithContext(ctx context.Context, req mo
 
 	embeddingStart := time.Now()
 	if s.queryRewriteEnabledForRequest(req) {
-		if setter, ok := s.queryRewriter.(interface {
-			SetChatConfigProvider(func() model.ChatModelConfig)
-		}); ok {
-			setter.SetChatConfigProvider(func() model.ChatModelConfig {
-				return s.resolveChatConfig(req)
-			})
-		}
-		if setter, ok := s.queryRewriter.(interface {
-			SetMaxVariants(int)
-		}); ok {
-			setter.SetMaxVariants(s.queryRewriteMaxVariantsForRequest(req))
-		}
-
 		rewriteStart := time.Now()
 		history := recentConversationHistory(req.Messages, 3)
-		rewriteResult, err := s.queryRewriter.Rewrite(ctx, query, history)
+		rewriteResult, err := s.queryRewriter.Rewrite(ctx, query, history, s.resolveChatConfig(req), s.queryRewriteMaxVariantsForRequest(req))
 		rewriteMs := time.Since(rewriteStart).Milliseconds()
 
 		if err == nil && len(rewriteResult.RewrittenQueries) > 0 {

@@ -327,7 +327,7 @@ func TestQueryStructuredDataAcrossKnowledgeBaseTables(t *testing.T) {
 func TestBuildRetrievalContextUsesStructuredEvidence(t *testing.T) {
 	service := newStructuredQueryTestService(t)
 	service.rag = NewRagService()
-	service.queryRewriter = NewLLMQueryRewriter(nil, 3)
+	service.queryRewriter = NewLLMQueryRewriter(nil)
 	enableQueryRewrite := true
 	contextText, sources, err := service.BuildRetrievalContext(model.ChatCompletionRequest{
 		DocumentID:         "doc-users",

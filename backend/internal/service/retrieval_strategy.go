@@ -656,14 +656,14 @@ func (s *AppService) findDocumentByFilename(knowledgeBaseID string, filename str
 
 	// 先尝试精确匹配
 	for _, doc := range kb.Documents {
-		if doc.Name == cleanFilename {
+		if isRetrievableDocument(doc) && doc.Name == cleanFilename {
 			return doc.ID
 		}
 	}
 
 	// 再尝试部分匹配（文档名包含查询中的文件名，或反之）
 	for _, doc := range kb.Documents {
-		if strings.Contains(doc.Name, cleanFilename) || strings.Contains(cleanFilename, doc.Name) {
+		if isRetrievableDocument(doc) && (strings.Contains(doc.Name, cleanFilename) || strings.Contains(cleanFilename, doc.Name)) {
 			return doc.ID
 		}
 	}
@@ -678,7 +678,7 @@ func (s *AppService) findDocumentByFilename(knowledgeBaseID string, filename str
 	if ext != "" {
 		var matchedDocs []model.Document
 		for _, doc := range kb.Documents {
-			if filepath.Ext(doc.Name) == ext {
+			if isRetrievableDocument(doc) && filepath.Ext(doc.Name) == ext {
 				matchedDocs = append(matchedDocs, doc)
 			}
 		}
@@ -711,13 +711,13 @@ func (s *AppService) rerankCandidates(ctx context.Context, candidates []Retrieve
 	}
 
 	if s != nil && s.rerankStrategyForRequest(req) == "semantic" && s.reranker != nil {
-		ranked, err := s.reranker.Rerank(ctx, query, candidates)
+		ranked, err := s.reranker.Rerank(ctx, query, candidates, s.resolveChatConfig(req), s.resolveEmbeddingConfig(req))
 		if err == nil && len(ranked) > 0 {
 			return ranked
 		}
 	}
 
-	ranked, err := KeywordReranker{}.Rerank(ctx, query, candidates)
+	ranked, err := KeywordReranker{}.Rerank(ctx, query, candidates, model.ChatModelConfig{}, model.EmbeddingModelConfig{})
 	if err != nil || len(ranked) == 0 {
 		return candidates
 	}

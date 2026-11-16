@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"ai-localbase/internal/model"
 	"ai-localbase/internal/util"
@@ -780,16 +783,14 @@ func TestLLMQueryRewriterParsing(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	llm := &LLMService{client: server.Client()}
-	rewriter := NewLLMQueryRewriter(llm, 3)
-	rewriter.SetChatConfigProvider(func() model.ChatModelConfig {
-		return model.ChatModelConfig{
-			Provider: "openai",
-			BaseURL:  server.URL,
-			Model:    "test-model",
-		}
-	})
+	rewriter := NewLLMQueryRewriter(llm)
+	chatConfig := model.ChatModelConfig{
+		Provider: "openai",
+		BaseURL:  server.URL,
+		Model:    "test-model",
+	}
 
-	result, err := rewriter.Rewrite(t.Context(), "示例问题", []string{"示例上下文1", "示例上下文2"})
+	result, err := rewriter.Rewrite(t.Context(), "示例问题", []string{"示例上下文1", "示例上下文2"}, chatConfig, 3)
 	if err != nil {
 		t.Fatalf("rewrite query: %v", err)
 	}
@@ -814,6 +815,210 @@ func TestLLMQueryRewriterParsing(t *testing.T) {
 	}
 }
 
+func TestLLMQueryRewriterConcurrentRequestParameters(t *testing.T) {
+	type observedRequest struct {
+		request openAIChatRequest
+		auth    string
+	}
+	requests := make(chan observedRequest, 2)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request openAIChatRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		requests <- observedRequest{request: request, auth: r.Header.Get("Authorization")}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		variants := make([]string, 0, 6)
+		for i := 1; i <= 6; i++ {
+			variants = append(variants, request.Model+"-variant-"+strconv.Itoa(i))
+		}
+		_ = json.NewEncoder(w).Encode(openAIChatResponse{
+			Model: request.Model,
+			Choices: []model.ChatCompletionChoice{{
+				Message: model.ChatMessage{Role: "assistant", Content: strings.Join(variants, "\n")},
+			}},
+		})
+	}))
+	t.Cleanup(server.Close)
+
+	rewriter := NewLLMQueryRewriter(&LLMService{client: server.Client()})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	inputs := []struct {
+		query       string
+		history     string
+		config      model.ChatModelConfig
+		maxVariants int
+	}{
+		{"query-one", "history-one", model.ChatModelConfig{Provider: "openai", BaseURL: server.URL, Model: "model-one", APIKey: "synthetic-one", Temperature: 0.1}, 1},
+		{"query-five", "history-five", model.ChatModelConfig{Provider: "openai", BaseURL: server.URL, Model: "model-five", APIKey: "synthetic-five", Temperature: 0.9}, 5},
+	}
+	type rewriteOutcome struct {
+		index  int
+		result QueryRewriteResult
+		err    error
+	}
+	outcomes := make(chan rewriteOutcome, len(inputs))
+	for index, input := range inputs {
+		go func() {
+			result, err := rewriter.Rewrite(ctx, input.query, []string{input.history}, input.config, input.maxVariants)
+			outcomes <- rewriteOutcome{index: index, result: result, err: err}
+		}()
+	}
+
+	observed := make([]observedRequest, 0, len(inputs))
+	for range inputs {
+		select {
+		case request := <-requests:
+			observed = append(observed, request)
+		case <-ctx.Done():
+			t.Fatal("concurrent rewrite requests did not both reach the HTTP server")
+		}
+	}
+	// Neither request can finish before both have reached the shared rewriter's upstream.
+	close(release)
+	seen := make(map[string]bool, len(inputs))
+	for _, item := range observed {
+		if len(item.request.Messages) != 1 {
+			t.Fatalf("expected one rewrite prompt, got %v", item.request.Messages)
+		}
+		prompt := item.request.Messages[0].Content
+		matched := false
+		for _, input := range inputs {
+			if !strings.Contains(prompt, "原始问题："+input.query+"\n") {
+				continue
+			}
+			matched = true
+			if seen[input.query] {
+				t.Fatalf("duplicate rewrite request for %s", input.query)
+			}
+			seen[input.query] = true
+			if item.request.Model != input.config.Model || item.request.Temperature != input.config.Temperature || item.auth != "Bearer "+input.config.APIKey {
+				t.Fatalf("rewrite request for %s used another caller's config: %+v", input.query, item)
+			}
+			if !strings.Contains(prompt, "改写为"+strconv.Itoa(input.maxVariants)+"个") || !strings.Contains(prompt, "对话历史："+input.history+"\n") {
+				t.Fatalf("rewrite prompt for %s lost request-local parameters: %s", input.query, prompt)
+			}
+		}
+		if !matched {
+			t.Fatalf("unexpected rewrite prompt: %s", prompt)
+		}
+	}
+	for range inputs {
+		select {
+		case outcome := <-outcomes:
+			input := inputs[outcome.index]
+			if outcome.err != nil {
+				t.Fatalf("rewrite %s: %v", input.query, outcome.err)
+			}
+			if outcome.result.OriginalQuery != input.query || len(outcome.result.RewrittenQueries) != input.maxVariants {
+				t.Fatalf("rewrite %s returned incorrect query or limit: %+v", input.query, outcome.result)
+			}
+			for _, query := range outcome.result.RewrittenQueries {
+				if !strings.HasPrefix(query, input.config.Model+"-variant-") {
+					t.Fatalf("rewrite %s received another model's output: %s", input.query, query)
+				}
+			}
+		case <-ctx.Done():
+			t.Fatal("concurrent rewrites did not finish")
+		}
+	}
+}
+
+func TestLLMQueryRewriterVariantLimits(t *testing.T) {
+	prompts := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request openAIChatRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) != 1 {
+			http.Error(w, "invalid rewrite request", http.StatusBadRequest)
+			return
+		}
+		prompts <- request.Messages[0].Content
+		_ = json.NewEncoder(w).Encode(openAIChatResponse{
+			Choices: []model.ChatCompletionChoice{{
+				Message: model.ChatMessage{Role: "assistant", Content: "one\ntwo\nthree\nfour\nfive\nsix"},
+			}},
+		})
+	}))
+	t.Cleanup(server.Close)
+	rewriter := NewLLMQueryRewriter(&LLMService{client: server.Client()})
+	config := model.ChatModelConfig{Provider: "openai", BaseURL: server.URL, Model: "synthetic-model"}
+	for _, test := range []struct {
+		limit int
+		want  int
+	}{{-1, 3}, {0, 3}, {1, 1}, {3, 3}, {5, 5}, {9, 5}} {
+		t.Run(strconv.Itoa(test.limit), func(t *testing.T) {
+			result, err := rewriter.Rewrite(t.Context(), "query", nil, config, test.limit)
+			if err != nil {
+				t.Fatalf("rewrite query: %v", err)
+			}
+			if len(result.RewrittenQueries) != test.want {
+				t.Fatalf("expected %d variants for limit %d, got %v", test.want, test.limit, result.RewrittenQueries)
+			}
+			if prompt := <-prompts; !strings.Contains(prompt, "改写为"+strconv.Itoa(test.want)+"个") {
+				t.Fatalf("expected normalized variant limit in prompt, got %s", prompt)
+			}
+		})
+	}
+}
+
+func TestLLMQueryRewriterCancelsUpstreamRequest(t *testing.T) {
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request openAIChatRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(canceled)
+		case <-release:
+		}
+	}))
+	t.Cleanup(server.Close)
+	rewriter := NewLLMQueryRewriter(&LLMService{client: server.Client()})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := rewriter.Rewrite(ctx, "query", nil, model.ChatModelConfig{Provider: "openai", BaseURL: server.URL, Model: "synthetic-model"}, 3)
+		errCh <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("rewrite request did not reach the HTTP server")
+	}
+	cancel()
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected rewrite context cancellation, got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("rewrite did not stop after context cancellation")
+	}
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("rewrite cancellation did not reach the upstream HTTP request")
+	}
+}
+
 func TestLLMQueryRewriterRejectsDegradedResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -824,16 +1029,14 @@ func TestLLMQueryRewriterRejectsDegradedResponse(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	llm := &LLMService{client: server.Client()}
-	rewriter := NewLLMQueryRewriter(llm, 3)
-	rewriter.SetChatConfigProvider(func() model.ChatModelConfig {
-		return model.ChatModelConfig{
-			Provider: "openai",
-			BaseURL:  server.URL,
-			Model:    "test-model",
-		}
-	})
+	rewriter := NewLLMQueryRewriter(llm)
+	chatConfig := model.ChatModelConfig{
+		Provider: "openai",
+		BaseURL:  server.URL,
+		Model:    "test-model",
+	}
 
-	result, err := rewriter.Rewrite(t.Context(), "示例问题", nil)
+	result, err := rewriter.Rewrite(t.Context(), "示例问题", nil, chatConfig, 3)
 	if err == nil {
 		t.Fatal("expected degraded model response to fail query rewrite")
 	}

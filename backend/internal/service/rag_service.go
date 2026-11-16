@@ -44,50 +44,23 @@ type QueryRewriteResult struct {
 }
 
 // QueryRewriter 查询重写器接口
-// Rewrite 接收原始 query 与最近对话历史，返回重写结果
+// Rewrite 使用调用者的模型快照与变体上限重写原始 query 和最近对话历史。
 type QueryRewriter interface {
-	Rewrite(ctx context.Context, query string, conversationHistory []string) (QueryRewriteResult, error)
+	Rewrite(ctx context.Context, query string, conversationHistory []string, chatConfig model.ChatModelConfig, maxVariants int) (QueryRewriteResult, error)
 }
 
-// LLMQueryRewriter 基于 LLM 的查询重写器
-// maxVariants 最大变体数，默认 3
+// LLMQueryRewriter 基于 LLM 的查询重写器，不保存请求级参数。
 type LLMQueryRewriter struct {
-	llmSvc      *LLMService
-	maxVariants int
-	chatConfig  func() model.ChatModelConfig
+	llmSvc *LLMService
 }
 
 // NewLLMQueryRewriter 创建 LLM 查询重写器
-func NewLLMQueryRewriter(llmSvc *LLMService, maxVariants int) *LLMQueryRewriter {
-	if maxVariants <= 0 {
-		maxVariants = 3
-	}
-	return &LLMQueryRewriter{llmSvc: llmSvc, maxVariants: maxVariants}
+func NewLLMQueryRewriter(llmSvc *LLMService) *LLMQueryRewriter {
+	return &LLMQueryRewriter{llmSvc: llmSvc}
 }
 
-// SetChatConfigProvider 注入 Chat 配置提供函数
-func (r *LLMQueryRewriter) SetChatConfigProvider(provider func() model.ChatModelConfig) {
-	if r == nil {
-		return
-	}
-	r.chatConfig = provider
-}
-
-func (r *LLMQueryRewriter) SetMaxVariants(maxVariants int) {
-	if r == nil {
-		return
-	}
-	if maxVariants < 1 {
-		maxVariants = 1
-	}
-	if maxVariants > 5 {
-		maxVariants = 5
-	}
-	r.maxVariants = maxVariants
-}
-
-// Rewrite 使用 LLM 将原始 query 重写为多个变体
-func (r *LLMQueryRewriter) Rewrite(ctx context.Context, query string, conversationHistory []string) (QueryRewriteResult, error) {
+// Rewrite 使用 LLM 将原始 query 重写为多个变体，默认 3 个，最多 5 个。
+func (r *LLMQueryRewriter) Rewrite(ctx context.Context, query string, conversationHistory []string, chatConfig model.ChatModelConfig, maxVariants int) (QueryRewriteResult, error) {
 	result := QueryRewriteResult{OriginalQuery: query}
 	if r == nil || r.llmSvc == nil {
 		return result, fmt.Errorf("llm query rewriter is nil")
@@ -97,20 +70,20 @@ func (r *LLMQueryRewriter) Rewrite(ctx context.Context, query string, conversati
 		return result, fmt.Errorf("empty query")
 	}
 
-	maxVariants := r.maxVariants
 	if maxVariants <= 0 {
 		maxVariants = 3
+	}
+	if maxVariants > 5 {
+		maxVariants = 5
 	}
 
 	prompt := buildQueryRewritePrompt(trimmedQuery, conversationHistory, maxVariants)
 	request := model.ChatCompletionRequest{
 		Messages: []model.ChatMessage{{Role: "user", Content: prompt}},
-	}
-	if r.chatConfig != nil {
-		request.Config = r.chatConfig()
+		Config:   chatConfig,
 	}
 
-	resp, err := r.llmSvc.Chat(request)
+	resp, err := r.llmSvc.ChatWithContext(ctx, request)
 	if err != nil {
 		return result, fmt.Errorf("llm rewrite query: %w", err)
 	}

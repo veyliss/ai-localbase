@@ -240,7 +240,10 @@ func (o *RetrievalOrchestrator) Debug(ctx context.Context, req model.RetrievalDe
 	if o == nil || o.appService == nil {
 		return model.RetrievalDebugResponse{}, fmt.Errorf("retrieval orchestrator is unavailable")
 	}
+	return o.debugWithModels(ctx, req, o.appService.currentChatConfig(), o.appService.currentEmbeddingConfig())
+}
 
+func (o *RetrievalOrchestrator) debugWithModels(ctx context.Context, req model.RetrievalDebugRequest, chatConfig model.ChatModelConfig, embeddingConfig model.EmbeddingModelConfig) (model.RetrievalDebugResponse, error) {
 	service := o.appService
 	ctx = normalizeServiceContext(ctx)
 	query := strings.TrimSpace(req.Query)
@@ -256,8 +259,12 @@ func (o *RetrievalOrchestrator) Debug(ctx context.Context, req model.RetrievalDe
 		RerankStrategy:          req.RerankStrategy,
 		EnableQueryRewrite:      req.EnableQueryRewrite,
 		QueryRewriteMaxVariants: req.QueryRewriteMaxVariants,
-		Config:                  service.currentChatConfig(),
-		Embedding:               service.currentEmbeddingConfig(),
+		Config:                  chatConfig,
+		Embedding:               embeddingConfig,
+		ModelConfigSnapshot: &model.ModelConfigSnapshot{
+			Chat:      chatConfig,
+			Embedding: embeddingConfig,
+		},
 		Messages: []model.ChatMessage{{
 			Role:    "user",
 			Content: query,

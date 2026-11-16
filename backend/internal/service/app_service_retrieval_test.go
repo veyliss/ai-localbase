@@ -450,7 +450,7 @@ func TestEmbeddingRerankerOrder(t *testing.T) {
 		{DocumentChunk: DocumentChunk{DocumentID: "doc-1", Text: "match", Index: 0}, Score: 0.1},
 		{DocumentChunk: DocumentChunk{DocumentID: "doc-2", Text: "other", Index: 0}, Score: 0.9},
 	}
-	result, err := reranker.Rerank(context.Background(), "query", candidates)
+	result, err := reranker.Rerank(context.Background(), "query", candidates, model.ChatModelConfig{}, model.EmbeddingModelConfig{})
 	if err != nil {
 		t.Fatalf("expected rerank success, got %v", err)
 	}

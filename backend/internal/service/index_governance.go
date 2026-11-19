@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -374,7 +375,7 @@ func (s *AppService) recordIndexRunWithContext(
 	if saveErr := s.saveState(); saveErr != nil {
 		// Indexing has already completed; persistence failure should be visible in logs
 		// without replacing the original indexing result.
-		fmt.Printf("persist index history failed: %v\n", saveErr)
+		log.Printf("persist index history failed: %v", saveErr)
 	}
 	return record.ID
 }

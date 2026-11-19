@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -147,7 +148,7 @@ func (s *AppService) queueIndexCleanupTasks(tasks []model.IndexCleanupTask) {
 func (s *AppService) removeIndexCleanupTasks(tasks []model.IndexCleanupTask) {
 	for _, task := range tasks {
 		if err := s.removeIndexCleanupTask(task.ID); err != nil {
-			fmt.Printf("remove index cleanup task failed: %v\n", err)
+			log.Printf("remove index cleanup task failed: %v", err)
 		}
 	}
 }
@@ -162,7 +163,7 @@ func (s *AppService) queueIndexCleanupTask(task model.IndexCleanupTask) {
 	if err := s.saveState(); err != nil {
 		// The task remains in memory and will be included in the next successful
 		// state write. The original operation still reports its own failure.
-		fmt.Printf("persist index cleanup task failed: %v\n", err)
+		log.Printf("persist index cleanup task failed: %v", err)
 	}
 }
 
@@ -299,7 +300,7 @@ func (s *AppService) recordIndexCleanupFailure(taskID string, operationErr error
 	}
 	s.state.Mu.Unlock()
 	if err := s.saveState(); err != nil {
-		fmt.Printf("persist index cleanup retry state failed: %v\n", err)
+		log.Printf("persist index cleanup retry state failed: %v", err)
 	}
 }
 

@@ -25,6 +25,27 @@ jobs:
         working-directory: backend
         run: go test ./...
 
+      - name: Run backend static analysis
+        working-directory: backend
+        run: go vet ./...
+
+  backend-race:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Run backend tests with the race detector
+        working-directory: backend
+        run: go test -race ./...
+
   frontend:
     runs-on: ubuntu-latest
 

@@ -35,7 +35,15 @@ backend/eval/
 
 ### 公开 fixture
 
-`eval/fixtures/public-v1/` 提供与公开评测集配套的短 Markdown 夹具和 manifest，覆盖 Qdrant、Hugging Face Transformers、scikit-learn、PyTorch 与 TensorFlow 的公开技术事实。夹具不包含网页缓存、用户文件、知识库快照或评测运行结果，并且整个目录保持 Git 忽略，不随项目上传。`public_dataset_test.go` 在本机发现夹具时会校验样本、答案片段、来源映射和 Markdown 锚点是否一致；在干净 checkout 中会明确跳过这项本地 fixture 校验，公开 JSON 数据集的校验仍然默认执行。
+`eval/fixtures/public-v1/` 提供与公开评测集配套的短 Markdown/CSV 夹具和 manifest，覆盖 Qdrant、Hugging Face Transformers、scikit-learn、PyTorch 与 TensorFlow 的公开技术事实。夹具内容为脱敏合成事实，不含网页缓存、用户文件或知识库快照，并已随 `manifest.json` 一起纳入 Git 跟踪，因此干净 checkout 也能完整校验。`public_dataset_test.go` 会校验样本、答案片段、来源映射、文件 SHA-256 与 Markdown 锚点是否一致；仅当本机确实缺失夹具时才跳过该项校验，公开 JSON 数据集的校验始终执行。
+
+### 确定性公开语料基线
+
+`eval/offline/public_corpus_baseline_test.go` 在不访问网络、不调用模型的前提下，把 public-v1 夹具按 `{#anchor}` 段落切成 chunk，用固定词面打分检索，再以确定性证据摘要作答，跑通整条离线评测链并输出指标。
+
+- 覆盖范围：37 条只依赖 `answer_snippets` 判定的公开样本（含 2 条 `no_answer` 样本）。带运行时 `source_documents` ID 的样本需要真实索引，不在这条基线内。
+- 记录值与下限：Hit Rate 1.0000（下限 0.95）、MRR 0.9024（下限 0.85）、Direct Evidence 1.0000（下限 0.95）；任何用例报 `runtime_error`、无答案样本未能正确拒答、或同一次运行两次结果不一致都会直接失败。
+- 它不代表什么：这是词面检索的下限守护，不等价于生产环境的稠密/混合检索质量；摘要是逐字引用证据，因此 Faithfulness 恒为 1.0，不能作为答案质量结论。真实模型答案质量仍需 `-real-llm` 模式或人工评审。
 
 ---
 

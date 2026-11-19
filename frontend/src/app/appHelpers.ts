@@ -69,6 +69,7 @@ export const createEmptyConversation = (knowledgeBaseId = '', documentId = ''): 
     createdAt: now,
     updatedAt: now,
     messages: [],
+    messageCount: 0,
     localOnly: true,
   }
 }

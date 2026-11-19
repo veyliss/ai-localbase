@@ -686,16 +686,42 @@ body,
   box-shadow: none;
 }
 
+.message.assistant.message-assistant-card {
+  padding: 14px 16px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--surface-primary);
+}
+
+.message-role-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.message-role-name {
+  font-weight: 650;
+  color: var(--text-secondary);
+}
+
+.message-assistant-card .message-actions {
+  top: 10px;
+  right: 12px;
+}
+
 .welcome-message {
   display: flex;
   width: min(100%, 720px);
   min-height: 220px;
   flex: 1;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
   gap: 10px;
   padding: 48px 0 20px;
-  text-align: left;
+  text-align: center;
 }
 
 .welcome-mark {
@@ -729,6 +755,11 @@ body,
   gap: 8px;
   margin: 0 auto;
   padding: 0 20px 12px;
+}
+
+.welcome-message .prompt-list {
+  margin-top: 10px;
+  justify-content: center;
 }
 
 .prompt-chip {

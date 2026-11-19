@@ -656,20 +656,8 @@ const isLegacyOperationalAssistantMessage = (
   )
 }
 
-export const normalizeConversation = (conversation: BackendConversation): Conversation => ({
-  id: conversation.id,
-  title: conversation.title,
-  knowledgeBaseId: conversation.knowledgeBaseId ?? '',
-  documentId: conversation.documentId ?? '',
-  knowledgeScope: normalizeKnowledgeScope(
-    conversation.knowledgeScope,
-    conversation.knowledgeBaseId ?? '',
-    conversation.documentId ?? '',
-  ),
-  scopeVersion: conversation.scopeVersion ?? 0,
-  createdAt: conversation.createdAt,
-  updatedAt: conversation.updatedAt,
-  messages: (conversation.messages ?? [])
+export const normalizeConversation = (conversation: BackendConversation): Conversation => {
+  const messages = (conversation.messages ?? [])
     .filter((message) => !isLegacyOperationalAssistantMessage(message))
     .map((message) => ({
       id: message.id,
@@ -677,8 +665,25 @@ export const normalizeConversation = (conversation: BackendConversation): Conver
       content: message.content,
       timestamp: message.createdAt,
       metadata: filterCitationMetadata(message.metadata),
-    })),
-})
+    }))
+
+  return {
+    id: conversation.id,
+    title: conversation.title,
+    knowledgeBaseId: conversation.knowledgeBaseId ?? '',
+    documentId: conversation.documentId ?? '',
+    knowledgeScope: normalizeKnowledgeScope(
+      conversation.knowledgeScope,
+      conversation.knowledgeBaseId ?? '',
+      conversation.documentId ?? '',
+    ),
+    scopeVersion: conversation.scopeVersion ?? 0,
+    createdAt: conversation.createdAt,
+    updatedAt: conversation.updatedAt,
+    messages,
+    messageCount: messages.length,
+  }
+}
 
 export const parseJsonResponse = async <T>(response: Response): Promise<T | null> => {
   const text = await response.text()

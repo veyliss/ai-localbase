@@ -51,12 +51,26 @@ const Sidebar: React.FC<SidebarProps> = ({
   const [editingTitle, setEditingTitle] = useState('')
   const [isComposingTitle, setIsComposingTitle] = useState(false)
   const [conversationFilter, setConversationFilter] = useState('')
+  const [emptyGroupOpen, setEmptyGroupOpen] = useState(false)
 
   const filteredConversations = useMemo(() => {
     const query = conversationFilter.trim().toLowerCase()
     if (!query) return conversations
     return conversations.filter((conversation) => conversation.title.toLowerCase().includes(query))
   }, [conversations, conversationFilter])
+
+  const { visibleConversations, emptyConversations } = useMemo(() => {
+    const visible: Conversation[] = []
+    const empty: Conversation[] = []
+    filteredConversations.forEach((conversation) => {
+      if (conversation.messageCount === 0 && conversation.id !== activeConversationId) {
+        empty.push(conversation)
+      } else {
+        visible.push(conversation)
+      }
+    })
+    return { visibleConversations: visible, emptyConversations: empty }
+  }, [activeConversationId, filteredConversations])
 
   const finishRename = (conversation: Conversation) => {
     if (isComposingTitle) return
@@ -65,6 +79,120 @@ const Sidebar: React.FC<SidebarProps> = ({
     if (nextTitle && nextTitle !== conversation.title.trim()) {
       onRenameConversation(conversation.id, nextTitle)
     }
+  }
+
+  const renderConversationRow = (conversation: Conversation) => {
+    const isMenuOpen = menuConversationId === conversation.id
+    const isEditing = editingConversationId === conversation.id
+    const isActive = activeConversationId === conversation.id
+
+    return (
+      <div
+        key={conversation.id}
+        className={`conversation-item-row ${isMenuOpen ? 'menu-open' : ''}`}
+      >
+        {isEditing ? (
+          <div className={`conversation-item conversation-item-editing ${isActive ? 'active' : ''}`}>
+            <input
+              className="conversation-title-input"
+              type="text"
+              value={editingTitle}
+              autoFocus
+              onFocus={(event) => event.currentTarget.select()}
+              onClick={(event) => event.stopPropagation()}
+              onChange={(event) => setEditingTitle(event.currentTarget.value)}
+              onCompositionStart={() => setIsComposingTitle(true)}
+              onCompositionEnd={(event) => {
+                setIsComposingTitle(false)
+                setEditingTitle(event.currentTarget.value)
+              }}
+              onKeyDown={(event) => {
+                event.stopPropagation()
+                if (isComposingTitle || event.nativeEvent.isComposing) return
+                if (event.key === 'Enter') finishRename(conversation)
+                if (event.key === 'Escape') {
+                  setEditingConversationId(null)
+                  setEditingTitle(conversation.title)
+                }
+              }}
+              onBlur={() => finishRename(conversation)}
+            />
+            <span className="conversation-meta">
+              {conversation.messageCount} 条消息 · {formatDateTime(conversation.updatedAt)}
+            </span>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={`conversation-item ${isActive ? 'active' : ''}`}
+            onClick={() => {
+              setMenuConversationId(null)
+              setEditingConversationId(null)
+              onSelectConversation(conversation.id)
+              if (window.innerWidth <= 768) {
+                onToggle()
+              }
+            }}
+          >
+            <span className="conversation-title">{conversation.title}</span>
+            <span className="conversation-meta">
+              {conversation.messageCount} 条消息 · {formatDateTime(conversation.updatedAt)}
+            </span>
+          </button>
+        )}
+
+        <div className="conversation-item-actions">
+          <button
+            type="button"
+            className="conversation-menu-trigger"
+            aria-label="打开会话菜单"
+            title="会话操作"
+            onClick={(event) => {
+              event.stopPropagation()
+              setEditingConversationId(null)
+              setMenuConversationId((current) =>
+                current === conversation.id ? null : conversation.id,
+              )
+            }}
+          >
+            <AppIcon name="more" size={17} />
+          </button>
+
+          {isMenuOpen && (
+            <div className="conversation-menu" onClick={(event) => event.stopPropagation()}>
+              <button
+                type="button"
+                className="conversation-menu-item"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  setMenuConversationId(null)
+                  setEditingConversationId(conversation.id)
+                  setEditingTitle(conversation.title)
+                  setIsComposingTitle(false)
+                }}
+              >
+                <AppIcon name="pencil" size={15} />
+                重命名
+              </button>
+              <button
+                type="button"
+                className="conversation-menu-item danger"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  const confirmed = window.confirm(`确定删除会话“${conversation.title}”吗？`)
+                  setMenuConversationId(null)
+                  setEditingConversationId(null)
+                  if (confirmed) onDeleteConversation(conversation.id)
+                }}
+              >
+                <AppIcon name="trash" size={15} />
+                删除
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -146,119 +274,26 @@ const Sidebar: React.FC<SidebarProps> = ({
               <p className="conversation-empty">没有匹配的会话</p>
             )}
 
-            {filteredConversations.map((conversation) => {
-              const isMenuOpen = menuConversationId === conversation.id
-              const isEditing = editingConversationId === conversation.id
-              const isActive = activeConversationId === conversation.id
+            {visibleConversations.map(renderConversationRow)}
 
-              return (
-                <div
-                  key={conversation.id}
-                  className={`conversation-item-row ${isMenuOpen ? 'menu-open' : ''}`}
-                >
-                  {isEditing ? (
-                    <div className={`conversation-item conversation-item-editing ${isActive ? 'active' : ''}`}>
-                      <input
-                        className="conversation-title-input"
-                        type="text"
-                        value={editingTitle}
-                        autoFocus
-                        onFocus={(event) => event.currentTarget.select()}
-                        onClick={(event) => event.stopPropagation()}
-                        onChange={(event) => setEditingTitle(event.currentTarget.value)}
-                        onCompositionStart={() => setIsComposingTitle(true)}
-                        onCompositionEnd={(event) => {
-                          setIsComposingTitle(false)
-                          setEditingTitle(event.currentTarget.value)
-                        }}
-                        onKeyDown={(event) => {
-                          event.stopPropagation()
-                          if (isComposingTitle || event.nativeEvent.isComposing) return
-                          if (event.key === 'Enter') finishRename(conversation)
-                          if (event.key === 'Escape') {
-                            setEditingConversationId(null)
-                            setEditingTitle(conversation.title)
-                          }
-                        }}
-                        onBlur={() => finishRename(conversation)}
-                      />
-                      <span className="conversation-meta">
-                        {conversation.messages.length} 条消息 · {formatDateTime(conversation.updatedAt)}
-                      </span>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      className={`conversation-item ${isActive ? 'active' : ''}`}
-                      onClick={() => {
-                        setMenuConversationId(null)
-                        setEditingConversationId(null)
-                        onSelectConversation(conversation.id)
-                        if (window.innerWidth <= 768) {
-                          onToggle()
-                        }
-                      }}
-                    >
-                      <span className="conversation-title">{conversation.title}</span>
-                      <span className="conversation-meta">
-                        {conversation.messages.length} 条消息 · {formatDateTime(conversation.updatedAt)}
-                      </span>
-                    </button>
-                  )}
-
-                  <div className="conversation-item-actions">
-                    <button
-                      type="button"
-                      className="conversation-menu-trigger"
-                      aria-label="打开会话菜单"
-                      title="会话操作"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        setEditingConversationId(null)
-                        setMenuConversationId((current) =>
-                          current === conversation.id ? null : conversation.id,
-                        )
-                      }}
-                    >
-                      <AppIcon name="more" size={17} />
-                    </button>
-
-                    {isMenuOpen && (
-                      <div className="conversation-menu" onClick={(event) => event.stopPropagation()}>
-                        <button
-                          type="button"
-                          className="conversation-menu-item"
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => {
-                            setMenuConversationId(null)
-                            setEditingConversationId(conversation.id)
-                            setEditingTitle(conversation.title)
-                            setIsComposingTitle(false)
-                          }}
-                        >
-                          <AppIcon name="pencil" size={15} />
-                          重命名
-                        </button>
-                        <button
-                          type="button"
-                          className="conversation-menu-item danger"
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => {
-                            const confirmed = window.confirm(`确定删除会话“${conversation.title}”吗？`)
-                            setMenuConversationId(null)
-                            setEditingConversationId(null)
-                            if (confirmed) onDeleteConversation(conversation.id)
-                          }}
-                        >
-                          <AppIcon name="trash" size={15} />
-                          删除
-                        </button>
-                      </div>
-                    )}
-                  </div>
+            {emptyConversations.length > 0 && (
+              <div className="conversation-empty-group">
+                <div className="conversation-item-row">
+                  <button
+                    type="button"
+                    className="conversation-item conversation-group-toggle"
+                    aria-expanded={emptyGroupOpen}
+                    onClick={() => setEmptyGroupOpen((current) => !current)}
+                  >
+                    <span className="conversation-title">空会话</span>
+                    <span className="conversation-meta">
+                      {emptyConversations.length} 个 · {emptyGroupOpen ? '收起' : '展开查看'}
+                    </span>
+                  </button>
                 </div>
-              )
-            })}
+                {emptyGroupOpen && emptyConversations.map(renderConversationRow)}
+              </div>
+            )}
           </div>
         </section>
       )}

@@ -22,6 +22,13 @@ const formatTime = (value: string) =>
     minute: '2-digit',
   })
 
+const formatDayTime = (value: string) => {
+  const date = new Date(value)
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${month}-${day} ${formatTime(value)}`
+}
+
 type MessageActionIconName = 'alert' | 'check' | 'copy' | 'edit' | 'refresh' | 'spinner' | 'x'
 
 const MessageActionIcon: React.FC<{ name: MessageActionIconName }> = ({ name }) => {
@@ -107,7 +114,17 @@ const MessageCard: React.FC<MessageCardProps> = ({
   }
 
   return (
-    <div className={`message ${message.role}`}>
+    <div
+      className={`message ${message.role}${
+        message.role === 'assistant' ? ' message-assistant-card' : ''
+      }`}
+    >
+      {message.role === 'assistant' && (
+        <div className="message-role-head">
+          <span className="message-role-name">AI 回答</span>
+          <span className="message-role-time">{formatDayTime(message.timestamp)}</span>
+        </div>
+      )}
       {!isStreamingPlaceholder && hasMessageContent && !isEditing && (
         <div className="message-actions">
           <button
@@ -241,7 +258,9 @@ const MessageCard: React.FC<MessageCardProps> = ({
         />
       )}
 
-      {!isEditing && <div className="message-time">{formatTime(message.timestamp)}</div>}
+      {!isEditing && message.role === 'user' && (
+        <div className="message-time">{formatTime(message.timestamp)}</div>
+      )}
     </div>
   )
 }

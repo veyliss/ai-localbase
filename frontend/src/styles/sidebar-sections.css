@@ -218,6 +218,20 @@
   font-size: var(--text-xs);
 }
 
+.conversation-empty-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.conversation-empty-group .conversation-title {
+  color: var(--text-tertiary);
+}
+
+.conversation-group-toggle {
+  padding-right: 10px;
+}
+
 .conversation-item-actions {
   position: absolute;
   top: 50%;

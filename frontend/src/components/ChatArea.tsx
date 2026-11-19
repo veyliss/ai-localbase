@@ -126,17 +126,24 @@ const ChatArea: React.FC<ChatAreaProps> = ({
     : selectedKnowledgeBase
       ? `知识库问答：${selectedKnowledgeBase.name}`
       : '未选择知识库'
-  const knowledgeBaseBadgeText = selectedKnowledgeBase?.name ?? '未选择知识库'
-  const retrievalScopeText = selectedDocument
-    ? `文档：${selectedDocument.name}`
-    : selectedKnowledgeBase
-      ? '全部文档'
-      : '未选择范围'
-  const retrievalScopeTitle = selectedDocument
-    ? `当前检索范围：单独文档「${selectedDocument.name}」`
-    : selectedKnowledgeBase
-      ? `当前检索范围：知识库「${selectedKnowledgeBase.name}」的全部文档`
-      : '当前检索范围：未选择'
+  const legacyScope = activeConversation.scopeVersion < 1
+  const knowledgeBaseBadgeText = legacyScope
+    ? '历史会话'
+    : selectedKnowledgeBase?.name ?? '未选择知识库'
+  const retrievalScopeText = legacyScope
+    ? '范围不可信'
+    : selectedDocument
+      ? `文档：${selectedDocument.name}`
+      : selectedKnowledgeBase
+        ? '全部文档'
+        : '未选择范围'
+  const retrievalScopeTitle = legacyScope
+    ? '历史会话仅供查看：生成时的检索范围未记录，当前选择不适用于这些消息'
+    : selectedDocument
+      ? `当前检索范围：单独文档「${selectedDocument.name}」`
+      : selectedKnowledgeBase
+        ? `当前检索范围：知识库「${selectedKnowledgeBase.name}」的全部文档`
+        : '当前检索范围：未选择'
 
   const activeModeModel =
     chatMode === 'think'
@@ -281,11 +288,30 @@ const ChatArea: React.FC<ChatAreaProps> = ({
       </div>
 
       <div className="messages-container">
-        {activeConversation.messages.length === 0 ? (
+        {!hasMessages ? (
           <div className="welcome-message">
             <span className="welcome-mark"><AppIcon name="sparkles" size={22} /></span>
             <h2>开始本地对话</h2>
             <p>选择知识范围后直接提问，回答与引用会保留在当前会话中。</p>
+            <div className="prompt-list">
+              {suggestedPrompts.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  className="prompt-chip"
+                  disabled={enforceSingleFlight && isGlobalGenerating}
+                  onClick={() => {
+                    void onSendMessage(prompt).then((accepted) => {
+                      if (!accepted) {
+                        setInputValue((current) => current || prompt)
+                      }
+                    })
+                  }}
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
           </div>
         ) : (
           activeConversation.messages.map((message, index) => {
@@ -329,28 +355,6 @@ const ChatArea: React.FC<ChatAreaProps> = ({
 
         <div ref={messagesEndRef} />
       </div>
-
-      {!hasMessages && (
-        <div className="prompt-list">
-          {suggestedPrompts.map((prompt) => (
-            <button
-              key={prompt}
-              type="button"
-              className="prompt-chip"
-              disabled={enforceSingleFlight && isGlobalGenerating}
-              onClick={() => {
-                void onSendMessage(prompt).then((accepted) => {
-                  if (!accepted) {
-                    setInputValue((current) => current || prompt)
-                  }
-                })
-              }}
-            >
-              {prompt}
-            </button>
-          ))}
-        </div>
-      )}
 
       <div className="input-area">
         <div className="input-context-row">

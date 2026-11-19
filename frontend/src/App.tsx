@@ -143,6 +143,7 @@ export interface Conversation {
   knowledgeScope: KnowledgeScope
   scopeVersion: number
   messages: ChatMessage[]
+  messageCount: number
   createdAt: string
   updatedAt: string
   localOnly?: boolean
@@ -1871,6 +1872,7 @@ function AppContent() {
               ? content.slice(0, 18) || '新的对话'
               : conversation.title,
           messages: [...nextMessages, assistantMessage],
+          messageCount: nextMessages.length + 1,
           updatedAt: assistantTimestamp,
         }
       }),
@@ -1893,6 +1895,7 @@ function AppContent() {
                   messages: conversation.messages.filter(
                     (message) => message.id !== assistantMessageId,
                   ),
+                  messageCount: conversation.messages.length - 1,
                 }
               : conversation,
           ),
@@ -1913,6 +1916,7 @@ function AppContent() {
                   messages: conversation.messages.filter(
                     (message) => message.id !== userMessage.id && message.id !== assistantMessageId,
                   ),
+                  messageCount: conversation.messages.length - 2,
                 }
               : conversation
           )),

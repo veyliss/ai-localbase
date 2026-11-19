@@ -165,6 +165,7 @@ export const useAppBootstrap = ({
               createdAt: conversation.createdAt,
               updatedAt: conversation.updatedAt,
               messages: [],
+              messageCount: conversation.messageCount ?? 0,
             }))
 
             if (canceled) {

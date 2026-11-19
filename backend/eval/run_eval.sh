@@ -25,11 +25,16 @@ export UPLOAD_DIR=data/uploads
 export QDRANT_URL=http://localhost:6333
 
 # 默认参数
-DATASET=${DATASET:-eval/data/ground_truth_kb30_v1.json}
-OUTPUT_DIR=${OUTPUT_DIR:-eval/results/kb30-baseline}
+DATASET=${DATASET:-eval/data/ground_truth_v1.small.json}
+OUTPUT_DIR=${OUTPUT_DIR:-eval/results/public-baseline}
 MOCK_MODE=${MOCK_MODE:-false}
-EVAL_KB_ID=${EVAL_KB_ID:-kb-30}
+EVAL_KB_ID=${EVAL_KB_ID:-}
 RUN_LABEL=${RUN_LABEL:-$(date +%Y%m%d-%H%M%S)}
+
+if [ "$MOCK_MODE" = "false" ] && [ -z "$EVAL_KB_ID" ]; then
+    echo "真实模式需要 EVAL_KB_ID：先把 public-v1 四个夹具上传到同一知识库并完成索引" >&2
+    exit 1
+fi
 
 # 显示配置信息
 echo ""

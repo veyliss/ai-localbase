@@ -38,6 +38,15 @@ test.describe('独立 Markdown 渲染 fixture', () => {
     await expect(page.locator('.md-mermaid-fallback')).toHaveCount(0)
   })
 
+  test('Mermaid 思维导图按需加载并渲染 SVG', async ({ page }) => {
+    const chartRequests = trackChartRequests(page)
+    await openFixture(page, 'mindmap')
+
+    await expect(page.locator('.md-mermaid > svg').first()).toBeVisible({ timeout: 30_000 })
+    expect(chartRequests.some((url) => /mermaid/i.test(url))).toBeTruthy()
+    await expect(page.locator('.md-mermaid-fallback')).toHaveCount(0)
+  })
+
   test('Mermaid 架构图按需加载图表布局依赖', async ({ page }) => {
     const chartRequests = trackChartRequests(page)
     await openFixture(page, 'architecture')

@@ -326,6 +326,12 @@ func ClassifyFailure(result CaseResult, gt GroundTruthCase, threshold float64) F
 			Reason:   "返回结果没有命中期望文档",
 		}
 	}
+	if looksLikeTableCase(gt) && !classification.DirectEvidenceHit {
+		return FailureClassification{
+			Category: FailureCategoryTableIntentMiss,
+			Reason:   "表格问题命中文档，但返回片段没有覆盖答案证据",
+		}
+	}
 	if classification.AnswerSnippetHit && !classification.ChunkHit {
 		return FailureClassification{
 			Category: FailureCategoryCitationMismatch,
@@ -339,12 +345,6 @@ func ClassifyFailure(result CaseResult, gt GroundTruthCase, threshold float64) F
 		}
 	}
 	if !classification.DirectEvidenceHit {
-		if looksLikeTableCase(gt) {
-			return FailureClassification{
-				Category: FailureCategoryTableIntentMiss,
-				Reason:   "表格问题命中文档，但返回片段没有覆盖答案证据",
-			}
-		}
 		return FailureClassification{
 			Category: FailureCategoryEvidenceGateMiss,
 			Reason:   "命中文档范围，但没有足够的直接答案证据",
@@ -379,7 +379,7 @@ func IsNoAnswerCase(gt GroundTruthCase) bool {
 func looksLikeTableCase(gt GroundTruthCase) bool {
 	answerType := strings.ToLower(strings.TrimSpace(gt.AnswerType))
 	notes := strings.ToLower(strings.TrimSpace(gt.Notes))
-	return strings.Contains(answerType, "table") || strings.Contains(notes, "表格") || strings.Contains(notes, "structured")
+	return strings.Contains(answerType, "table") || strings.Contains(notes, "表格") || strings.Contains(notes, "structured") || strings.Contains(notes, "结构化")
 }
 
 // ComputeHitRate 计算命中率

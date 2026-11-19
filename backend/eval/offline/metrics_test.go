@@ -256,6 +256,26 @@ func TestClassifyFailureDistinguishesRecallRankAndCitation(t *testing.T) {
 	assert.Equal(t, FailureCategoryCitationMismatch, citation.Category)
 }
 
+func TestClassifyFailureRecognizesStructuredTableCases(t *testing.T) {
+	gt := GroundTruthCase{
+		Notes:           "公开合成结构化数据样本；用于验证最高值和文件范围意图",
+		SourceDocuments: []SourceDocument{{DocumentID: "doc-1", ChunkID: "row-1"}},
+		AnswerSnippets:  []string{"300 元"},
+	}
+	result := CaseResult{RetrievedChunks: []RetrievedChunkInfo{{DocumentID: "doc-1", ChunkID: "row-2", Text: "成员甲 薪资 200"}}}
+
+	assert.Equal(t, FailureCategoryTableIntentMiss, ClassifyFailure(result, gt, 0.5).Category)
+
+	gt.Notes = "公开合成表格样本"
+	assert.Equal(t, FailureCategoryTableIntentMiss, ClassifyFailure(result, gt, 0.5).Category)
+
+	gt.Notes = "structured rows"
+	assert.Equal(t, FailureCategoryTableIntentMiss, ClassifyFailure(result, gt, 0.5).Category)
+
+	gt.Notes = "公开合成补充样本，无固定来源"
+	assert.Equal(t, FailureCategoryRankMiss, ClassifyFailure(result, gt, 0.5).Category)
+}
+
 func TestNoAnswerCasesAreSeparatedFromRetrievalMetrics(t *testing.T) {
 	groundTruth := []GroundTruthCase{
 		{

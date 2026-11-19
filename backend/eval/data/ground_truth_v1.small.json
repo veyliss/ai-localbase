@@ -178,7 +178,7 @@
       "排名越靠前"
     ],
     "source_documents": [],
-    "answer_type": "numeric",
+    "answer_type": "extractive",
     "difficulty": "medium",
     "notes": "公开合成补充样本，无固定来源，使用答案片段匹配",
     "review_status": "approved"

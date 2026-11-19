@@ -414,22 +414,6 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
               selectedKnowledgeBaseId={activeKnowledgeBaseId}
             />
             <div className="kb-topbar-spacer" />
-            {activeKnowledgeBaseId && (
-              <UploadMenuButton
-                onUploadDirectory={(event) => handleDirectoryChange(activeKnowledgeBaseId, event)}
-                onUploadFiles={(event) => handleFileChange(activeKnowledgeBaseId, event)}
-                registerDirectoryInput={(element) => registerDirectoryInput(activeKnowledgeBaseId, element)}
-              />
-            )}
-            <button
-              className="workspace-page-back"
-              onClick={onClose}
-              type="button"
-              aria-label="返回聊天"
-              title="返回聊天"
-            >
-              <AppIcon name="chevronLeft" size={20} />
-            </button>
           </header>
 
           {knowledgeBases.length === 0 ? (
@@ -470,6 +454,26 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
                       onSelectDocument={(documentId) => onSelectDocument(activeKnowledgeBaseId, documentId)}
                       onToggleAttention={() => setAttentionOnly((current) => !current)}
                       selectedDocumentId={selectedDocumentId}
+                      trailing={(
+                        <>
+                          {activeKnowledgeBaseId && (
+                            <UploadMenuButton
+                              onUploadDirectory={(event) => handleDirectoryChange(activeKnowledgeBaseId, event)}
+                              onUploadFiles={(event) => handleFileChange(activeKnowledgeBaseId, event)}
+                              registerDirectoryInput={(element) => registerDirectoryInput(activeKnowledgeBaseId, element)}
+                            />
+                          )}
+                          <button
+                            className="workspace-page-back"
+                            onClick={onClose}
+                            type="button"
+                            aria-label="返回聊天"
+                            title="返回聊天"
+                          >
+                            <AppIcon name="chevronLeft" size={20} />
+                          </button>
+                        </>
+                      )}
                     />
 
                     <MainWorkspace

@@ -193,7 +193,6 @@ const DocumentList: React.FC<DocumentListProps> = ({
         </div>
 
         <label className="kb-document-select kb-document-select--sort">
-          <span>排序</span>
           <select
             aria-label="文档排序"
             onChange={(event) => handleSortChange(event.target.value)}

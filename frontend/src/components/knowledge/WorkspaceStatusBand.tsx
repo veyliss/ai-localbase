@@ -11,6 +11,7 @@ interface WorkspaceStatusBandProps {
   attentionActive: boolean
   onSelectDocument: (documentId: string | null) => void
   onToggleAttention: () => void
+  trailing?: React.ReactNode
 }
 
 const WorkspaceStatusBand: React.FC<WorkspaceStatusBandProps> = ({
@@ -21,6 +22,7 @@ const WorkspaceStatusBand: React.FC<WorkspaceStatusBandProps> = ({
   attentionActive,
   onSelectDocument,
   onToggleAttention,
+  trailing,
 }) => {
   const metrics = health?.metrics
   const indexedCount = metrics?.indexedCount
@@ -65,6 +67,8 @@ const WorkspaceStatusBand: React.FC<WorkspaceStatusBandProps> = ({
           {attentionActive ? `取消筛选（${attentionCount}）` : `${attentionCount} 需要处理`}
         </button>
       )}
+
+      {trailing && <div className="kb-band-trailing">{trailing}</div>}
     </section>
   )
 }

@@ -1,12 +1,20 @@
 /* Toast 通知 - 适配设计代币系统 */
 .toast-container {
   position: fixed;
-  top: 20px;
   right: 20px;
+  bottom: 20px;
   z-index: calc(var(--z-toast) + 1);
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* 窄屏底部是输入区，toast 回到顶部避免遮挡发送按钮 */
+@media (max-width: 768px) {
+  .toast-container {
+    top: 20px;
+    bottom: auto;
+  }
 }
 
 .toast {

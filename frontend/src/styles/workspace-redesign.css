@@ -3037,12 +3037,6 @@ body,
   gap: 4px;
 }
 
-.knowledge-workspace-page .kb-document-select > span {
-  color: var(--text-tertiary);
-  font-size: 10px;
-  font-weight: 650;
-}
-
 .knowledge-workspace-page .kb-document-select select {
   width: 100%;
   min-height: 36px;
@@ -7005,6 +6999,14 @@ body,
   padding: 0 2px;
 }
 
+.knowledge-workspace-page .kb-band-trailing {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .knowledge-workspace-page .kb-band-name {
   flex: 0 1 auto;
   min-width: 0;
@@ -7105,7 +7107,8 @@ body,
 
 /* --- 文档列表表格化 --- */
 .knowledge-workspace-page .kb-document-controls {
-  padding: 10px 12px;
+  align-items: center;
+  padding: 8px 12px;
 }
 
 .knowledge-workspace-page .kb-docs-search-wrapper {
@@ -7296,9 +7299,9 @@ body,
   }
 }
 
-/* --- 响应式入口收敛：桌面用侧栏，窄屏用顶栏切换器 --- */
+/* --- 响应式入口收敛：桌面操作并入状态带，窄屏用顶栏切换器 --- */
 @media (min-width: 901px) {
-  .knowledge-workspace-page .kb-topbar .kb-switcher {
+  .knowledge-workspace-page .kb-topbar {
     display: none;
   }
 }
@@ -7317,7 +7320,7 @@ body,
 @media (min-width: 901px) and (max-width: 1280px) {
   .knowledge-workspace-page .kb-status-band {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     row-gap: 6px;
     padding: 4px 0;
   }
@@ -7353,6 +7356,14 @@ body,
     grid-row: 3;
     justify-self: end;
   }
+
+  .knowledge-workspace-page .kb-band-trailing {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+    align-self: center;
+    justify-self: end;
+    margin-left: 0;
+  }
 }
 
 /* --- 桌面侧栏操作 --- */
@@ -7387,6 +7398,18 @@ body,
 .knowledge-workspace-page .kb-rail-tool:hover {
   background: var(--color-sidebar-hover);
   color: var(--color-primary-active);
+}
+
+.knowledge-workspace-page .kb-rail-tool--danger {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease-out;
+}
+
+.knowledge-workspace-page .kb-rail:hover .kb-rail-tool--danger,
+.knowledge-workspace-page .kb-rail-tool--danger:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .knowledge-workspace-page .kb-rail-tool--danger:hover {

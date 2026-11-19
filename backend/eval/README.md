@@ -407,40 +407,42 @@ go run ./eval/cmd/ \
 
 真实模式会在运行前校验数据集的 `source_documents` 是否仍存在于当前 app-state。启用 fixture manifest 时，还会校验 fixture 文件与当前上传文档的 SHA-256、文档索引状态、Qdrant 点数量以及评测答案是否实际进入索引。任一检查失败时默认直接停止，避免把过期索引或缺失数据误判为检索召回下降；只有诊断历史状态时才使用 `-eval-allow-fixture-mismatch`，此时结果必须视为不可信。
 
-fixture 校验只读取本地公开夹具和已启动服务，不会上传文件、修改用户文档或写入 Git。公开夹具目录被 `.gitignore` 忽略，运行结果也只保存在本地 `eval/results/`。
+fixture 校验只读取本地公开夹具和已启动服务，不会上传文件、修改用户文档或写入 Git。`eval/fixtures/public-v1/` 已纳入 Git 跟踪，干净 checkout 也能完整校验；其余本地夹具目录与运行结果仍被 `.gitignore` 忽略，只保存在本机。
 
 ### 当前版本 Baseline 策略矩阵
 
-当前版本建议固定复跑以下四组策略，避免被应用状态中的默认检索配置影响：
+当前版本建议固定复跑以下四组策略，避免被应用状态中的默认检索配置影响。
+
+前置条件：先把 `eval/fixtures/public-v1/` 的四个夹具上传到**同一个知识库**并等待全部 `indexed`，再将该知识库 ID 设为 `EVAL_KB_ID`。预检按 SHA-256 与文件名定位文档，并把数据集中的占位 `source_documents` 重映射到当前索引；夹具缺失、未索引或分散在多个知识库时评测会直接停止。
 
 ```bash
 cd backend
 
 # A. dense + keyword + rewrite off
 env STATE_FILE=data/app-state.json UPLOAD_DIR=data/uploads QDRANT_URL=http://localhost:6333 \
-go run ./eval/cmd/ -dataset eval/data/ground_truth_kb30_v3.json -output eval/results/current-baseline \
-  -mock=false -eval-kb-id kb-30 -retrieval-search-mode dense -retrieval-rerank-strategy keyword -retrieval-query-rewrite false \
+go run ./eval/cmd/ -dataset eval/data/ground_truth_v1.small.json -output eval/results/current-baseline \
+  -mock=false -eval-kb-id "$EVAL_KB_ID" -retrieval-search-mode dense -retrieval-rerank-strategy keyword -retrieval-query-rewrite false \
   -eval-embedding-base-url http://localhost:11434 -eval-path-map /app=. \
   -run-prefix current -run-label dense-keyword-no-rewrite
 
 # B. hybrid + keyword + rewrite off
 env STATE_FILE=data/app-state.json UPLOAD_DIR=data/uploads QDRANT_URL=http://localhost:6333 \
-go run ./eval/cmd/ -dataset eval/data/ground_truth_kb30_v3.json -output eval/results/current-baseline \
-  -mock=false -eval-kb-id kb-30 -retrieval-search-mode hybrid -retrieval-rerank-strategy keyword -retrieval-query-rewrite false \
+go run ./eval/cmd/ -dataset eval/data/ground_truth_v1.small.json -output eval/results/current-baseline \
+  -mock=false -eval-kb-id "$EVAL_KB_ID" -retrieval-search-mode hybrid -retrieval-rerank-strategy keyword -retrieval-query-rewrite false \
   -eval-embedding-base-url http://localhost:11434 -eval-path-map /app=. \
   -run-prefix current -run-label hybrid-keyword-no-rewrite
 
 # C. hybrid + semantic + rewrite off
 env STATE_FILE=data/app-state.json UPLOAD_DIR=data/uploads QDRANT_URL=http://localhost:6333 \
-go run ./eval/cmd/ -dataset eval/data/ground_truth_kb30_v3.json -output eval/results/current-baseline \
-  -mock=false -eval-kb-id kb-30 -retrieval-search-mode hybrid -retrieval-rerank-strategy semantic -retrieval-query-rewrite false \
+go run ./eval/cmd/ -dataset eval/data/ground_truth_v1.small.json -output eval/results/current-baseline \
+  -mock=false -eval-kb-id "$EVAL_KB_ID" -retrieval-search-mode hybrid -retrieval-rerank-strategy semantic -retrieval-query-rewrite false \
   -eval-embedding-base-url http://localhost:11434 -eval-path-map /app=. \
   -run-prefix current -run-label hybrid-semantic-no-rewrite
 
 # D. hybrid + semantic + rewrite on
 env STATE_FILE=data/app-state.json UPLOAD_DIR=data/uploads QDRANT_URL=http://localhost:6333 \
-go run ./eval/cmd/ -dataset eval/data/ground_truth_kb30_v3.json -output eval/results/current-baseline \
-  -mock=false -eval-kb-id kb-30 -retrieval-search-mode hybrid -retrieval-rerank-strategy semantic -retrieval-query-rewrite true -retrieval-query-rewrite-max-variants 3 \
+go run ./eval/cmd/ -dataset eval/data/ground_truth_v1.small.json -output eval/results/current-baseline \
+  -mock=false -eval-kb-id "$EVAL_KB_ID" -retrieval-search-mode hybrid -retrieval-rerank-strategy semantic -retrieval-query-rewrite true -retrieval-query-rewrite-max-variants 3 \
   -eval-embedding-base-url http://localhost:11434 -eval-chat-base-url http://localhost:11434 -eval-path-map /app=. \
   -run-prefix current -run-label hybrid-semantic-rewrite
 ```

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -638,15 +639,18 @@ func TestMCPJobServiceWaitsBeforeClosingStoreAfterShutdownTimeout(t *testing.T) 
 	if err == nil {
 		t.Fatal("expected shutdown timeout while worker is still running")
 	}
-	if err != context.DeadlineExceeded {
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected shutdown deadline error, got %v", err)
 	}
 
 	waitDone := make(chan struct{})
+	waitEntered := make(chan struct{})
 	go func() {
+		close(waitEntered)
 		service.WaitForMCPJobs()
 		close(waitDone)
 	}()
+	<-waitEntered
 	select {
 	case <-waitDone:
 		t.Fatal("expected final cleanup wait to remain blocked")

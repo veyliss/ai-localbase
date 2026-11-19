@@ -96,10 +96,13 @@ func TestReserveDocumentIndexWaitsAndRechecksPersistedState(t *testing.T) {
 	}
 
 	result := make(chan error, 1)
+	entered := make(chan struct{})
 	go func() {
+		close(entered)
 		_, err := service.reserveDocumentIndex(t.Context(), second)
 		result <- err
 	}()
+	<-entered
 
 	select {
 	case err := <-result:

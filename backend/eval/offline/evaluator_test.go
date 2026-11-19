@@ -24,6 +24,13 @@ func TestEvaluatorUsesConfiguredConcurrencyAndPreservesOrder(t *testing.T) {
 
 	var active int32
 	var maxActive int32
+	arrived := make(chan struct{}, len(cases))
+	release := make(chan struct{})
+	go func() {
+		<-arrived
+		<-arrived
+		close(release)
+	}()
 	retrieval := func(ctx context.Context, question string) ([]RetrievedChunkInfo, time.Duration, error) {
 		current := atomic.AddInt32(&active, 1)
 		for {
@@ -33,12 +40,16 @@ func TestEvaluatorUsesConfiguredConcurrencyAndPreservesOrder(t *testing.T) {
 			}
 		}
 		defer atomic.AddInt32(&active, -1)
+		startedAt := time.Now()
+		arrived <- struct{}{}
 		select {
 		case <-ctx.Done():
 			return nil, 0, ctx.Err()
-		case <-time.After(15 * time.Millisecond):
+		case <-release:
+		case <-time.After(5 * time.Second):
+			return nil, 0, fmt.Errorf("concurrency barrier timed out: retrievals never overlapped")
 		}
-		return []RetrievedChunkInfo{{Text: "证据-" + question[len("问题-"):]}}, 15 * time.Millisecond, nil
+		return []RetrievedChunkInfo{{Text: "证据-" + question[len("问题-"):]}}, time.Since(startedAt), nil
 	}
 	generation := func(ctx context.Context, question string, chunks []RetrievedChunkInfo) (string, time.Duration, error) {
 		return chunks[0].Text, time.Millisecond, nil

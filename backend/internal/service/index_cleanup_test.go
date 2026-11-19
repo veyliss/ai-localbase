@@ -107,8 +107,11 @@ func TestRetryPendingIndexCleanupPersistsFailureBackoff(t *testing.T) {
 		t.Fatalf("expected persisted retry metadata, got %#v", task)
 	}
 	nextAttempt, err := time.Parse(time.RFC3339Nano, task.NextAttemptAt)
-	if err != nil || !nextAttempt.After(time.Now().UTC()) {
-		t.Fatalf("expected future retry time, got %q err=%v", task.NextAttemptAt, err)
+	if err != nil {
+		t.Fatalf("parse retry time %q: %v", task.NextAttemptAt, err)
+	}
+	if !nextAttempt.After(time.Now().UTC()) {
+		t.Fatalf("expected future retry time, got %q", task.NextAttemptAt)
 	}
 }
 

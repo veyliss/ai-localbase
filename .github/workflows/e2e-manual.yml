@@ -8,13 +8,21 @@ on:
         required: true
         default: 'http://localhost:4173'
         type: string
-      upload_file:
-        description: 'self-hosted runner 上的本地文件绝对路径，不提交到仓库'
+      mode:
+        description: 'public=仓库公开夹具（可复现，无需本机文件）；external=runner 本机合成文件'
         required: true
+        default: 'public'
+        type: choice
+        options:
+          - public
+          - external
+      upload_file:
+        description: 'external 模式必填：self-hosted runner 上的本地文件绝对路径，不提交到仓库'
+        required: false
         type: string
       query:
-        description: '用于检索调试的本地问题'
-        required: true
+        description: 'external 模式必填：用于检索调试的本地问题'
+        required: false
         type: string
       chat_query:
         description: '可选：用于验证聊天引用定位的问题'
@@ -32,6 +40,17 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Validate external mode inputs
+        if: ${{ inputs.mode == 'external' }}
+        env:
+          UPLOAD_FILE: ${{ inputs.upload_file }}
+          QUERY: ${{ inputs.query }}
+        run: |
+          if [ -z "$UPLOAD_FILE" ] || [ -z "$QUERY" ]; then
+            echo "external 模式必须提供 upload_file 和 query" >&2
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -55,9 +74,11 @@ jobs:
         run: npm run test:e2e
         env:
           E2E_BASE_URL: ${{ inputs.base_url }}
-          E2E_ALLOW_EXTERNAL_FILE: '1'
-          E2E_UPLOAD_FILE: ${{ inputs.upload_file }}
-          E2E_QUERY: ${{ inputs.query }}
+          E2E_REQUIRE_WORKFLOW: '1'
+          E2E_PUBLIC_FIXTURE: ${{ inputs.mode == 'public' && '1' || '' }}
+          E2E_ALLOW_EXTERNAL_FILE: ${{ inputs.mode == 'external' && '1' || '' }}
+          E2E_UPLOAD_FILE: ${{ inputs.mode == 'external' && inputs.upload_file || '' }}
+          E2E_QUERY: ${{ inputs.mode == 'external' && inputs.query || '' }}
           E2E_CHAT_QUERY: ${{ inputs.chat_query }}
           E2E_USERNAME: ${{ inputs.username }}
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}

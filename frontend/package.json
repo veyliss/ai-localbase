@@ -10,9 +10,9 @@
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test e2e/knowledge-workflow.spec.ts",
     "test:e2e:fixtures": "E2E_START_SERVER=true E2E_BASE_URL=http://127.0.0.1:4175 playwright test e2e/markdown-rendering.spec.ts e2e/knowledge-ui.spec.ts e2e/knowledge-reindex-refresh.spec.ts",
-    "test:e2e:headed": "playwright test --headed",
+    "test:e2e:headed": "playwright test e2e/knowledge-workflow.spec.ts --headed",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -2,6 +2,8 @@
 
 Playwright 测试只在显式提供本地环境变量时运行，默认不会读取文件、创建知识库或访问本地服务。
 
+两个入口互不混跑：`test:e2e:fixtures` 只运行独立渲染与界面回归（自带 Vite fixture 服务），`test:e2e` 只运行 `knowledge-workflow.spec.ts` 的真实应用工作流。渲染 fixture 依赖 dev server 提供的 `/e2e/markdown-fixture.html` 路由，构建产物与 Docker 预览端口不包含该路由，因此不要对预览地址运行渲染类 spec。
+
 ## 本地运行
 
 ### 独立渲染回归

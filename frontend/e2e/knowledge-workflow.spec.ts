@@ -28,6 +28,17 @@ const workflowEnabled = Boolean(
   retrievalQuery &&
   (publicFixtureEnabled || externalFileAllowed),
 )
+const workflowRequired = process.env.E2E_REQUIRE_WORKFLOW === '1'
+const workflowDisabledMessage = '请设置 E2E_PUBLIC_FIXTURE=1，或明确设置 E2E_ALLOW_EXTERNAL_FILE=1、E2E_UPLOAD_FILE 和 E2E_QUERY 后运行浏览器工作流测试'
+
+// 显式要求运行工作流时，前置条件缺失必须失败而不是跳过，避免 CI 得到
+// “绿色但什么都没测”的结果；可选功能（无答案、聊天引用）仍按条件跳过。
+const skipOrRequire = (testInfo: TestInfo, message: string) => {
+  if (workflowRequired) {
+    throw new Error(message)
+  }
+  testInfo.skip(true, message)
+}
 
 const loginIfRequired = async (page: Page, testInfo: TestInfo) => {
   await page.goto('/')
@@ -39,7 +50,7 @@ const loginIfRequired = async (page: Page, testInfo: TestInfo) => {
 
   const setupButton = page.getByRole('button', { name: '创建账户并进入' })
   if (await setupButton.isVisible().catch(() => false)) {
-    testInfo.skip(true, '请先完成应用首次初始化，再运行浏览器工作流测试')
+    skipOrRequire(testInfo, '请先完成应用首次初始化，再运行浏览器工作流测试')
   }
 
   const loginButton = page.getByRole('button', { name: '登录工作区' })
@@ -48,7 +59,7 @@ const loginIfRequired = async (page: Page, testInfo: TestInfo) => {
   }
 
   if (!password) {
-    testInfo.skip(true, '检测到登录保护，请设置 E2E_PASSWORD 后运行浏览器工作流测试')
+    skipOrRequire(testInfo, '检测到登录保护，请设置 E2E_PASSWORD 后运行浏览器工作流测试')
   }
 
   const usernameInput = page.getByRole('textbox', { name: '用户名' })
@@ -120,12 +131,11 @@ const cleanupKnowledgeBase = async (page: Page, knowledgeBaseId: string) => {
 test.describe('知识库核心浏览器工作流', () => {
   let knowledgeBaseId = ''
 
-  test.skip(
-    !workflowEnabled,
-    '请设置 E2E_PUBLIC_FIXTURE=1，或明确设置 E2E_ALLOW_EXTERNAL_FILE=1、E2E_UPLOAD_FILE 和 E2E_QUERY 后运行浏览器工作流测试',
-  )
-
   test.beforeEach(async ({ page }, testInfo) => {
+    if (!workflowEnabled) {
+      skipOrRequire(testInfo, workflowDisabledMessage)
+      return
+    }
     await loginIfRequired(page, testInfo)
     const created = await createTemporaryKnowledgeBase(page)
     knowledgeBaseId = created.knowledgeBaseId

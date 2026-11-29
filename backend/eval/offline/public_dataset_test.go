@@ -1,11 +1,14 @@
 package offline
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"ai-localbase/internal/util"
 )
 
 func TestPublicGroundTruthDatasetIsCuratedAndRunnable(t *testing.T) {
@@ -108,6 +111,38 @@ func TestPublicFixtureManifestMatchesGroundTruth(t *testing.T) {
 	}
 }
 
+func TestPublicFixtureEvidenceSpansResolveFromExtractedText(t *testing.T) {
+	dataset, err := LoadDataset(filepath.Join("..", "data", "ground_truth_v1.small.json"))
+	if err != nil {
+		t.Fatalf("load public ground truth dataset: %v", err)
+	}
+	manifestPath := filepath.Join("..", "fixtures", "public-v1", "manifest.json")
+	manifest, err := LoadFixtureManifest(manifestPath)
+	if err != nil {
+		t.Fatalf("load public fixture manifest: %v", err)
+	}
+	spans, err := manifest.ResolveEvidenceSpans(manifestPath, dataset, func(path string) (string, error) {
+		return util.ExtractDocumentTextWithContext(context.Background(), path)
+	})
+	if err != nil {
+		t.Fatalf("resolve public fixture evidence spans: %v", err)
+	}
+	markdownDocuments := make(map[string]bool)
+	for _, document := range manifest.Documents {
+		if fixtureDocumentIsMarkdown(document) {
+			markdownDocuments[document.DocumentKey] = true
+		}
+	}
+	for _, fixtureCase := range manifest.Cases {
+		if fixtureCase.Section == "no-source" || !markdownDocuments[fixtureCase.DocumentKey] {
+			continue
+		}
+		if len(spans[fixtureCase.ID]) == 0 {
+			t.Errorf("markdown fixture case %s did not resolve an evidence span", fixtureCase.ID)
+		}
+	}
+}
+
 func TestDatasetValidateRejectsDuplicateAndMalformedCases(t *testing.T) {
 	dataset := &Dataset{Cases: []GroundTruthCase{
 		{ID: "same", Question: "问题一", Answer: "答案", AnswerType: "extractive", Difficulty: "easy"},
@@ -127,5 +162,43 @@ func TestDatasetValidateRejectsDuplicateAndMalformedCases(t *testing.T) {
 	}}}
 	if err := dataset.Validate(); err == nil || !strings.Contains(err.Error(), "answer_snippets[0]") {
 		t.Fatalf("expected empty snippet validation error, got %v", err)
+	}
+}
+
+func TestDatasetValidateKeysFollowUpQuestionsByHistory(t *testing.T) {
+	followUp := func(id, subject string) GroundTruthCase {
+		return GroundTruthCase{
+			ID: id, Question: "它是哪一年成立的？", Answer: "合成答案", AnswerType: "extractive", Difficulty: "hard",
+			History: []ConversationTurn{{Role: "user", Content: subject + "是什么？"}, {Role: "assistant", Content: subject + "是合成机构。"}},
+		}
+	}
+	dataset := &Dataset{Cases: []GroundTruthCase{followUp("follow-a", "合成机构甲"), followUp("follow-b", "合成机构乙")}}
+	if err := dataset.Validate(); err != nil {
+		t.Fatalf("the same follow-up question under different histories must be allowed: %v", err)
+	}
+	dataset.Cases[1] = followUp("follow-b", "合成机构甲")
+	if err := dataset.Validate(); err == nil || !strings.Contains(err.Error(), "duplicate question") {
+		t.Fatalf("expected duplicate question under the same history, got %v", err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(*GroundTruthCase)
+		want   string
+	}{
+		{"unknown role", func(c *GroundTruthCase) { c.History[0].Role = "system" }, "history[0].role"},
+		{"empty turn", func(c *GroundTruthCase) { c.History[1].Content = " " }, "history[1].content"},
+		{"span without document", func(c *GroundTruthCase) { c.EvidenceSpans = []EvidenceSpan{{CharStart: 0, CharEnd: 4}} }, "evidence_spans[0].document_id"},
+		{"empty span", func(c *GroundTruthCase) {
+			c.EvidenceSpans = []EvidenceSpan{{DocumentID: "synthetic-doc", CharStart: 4, CharEnd: 4}}
+		}, "evidence_spans[0] must satisfy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := followUp("malformed", "合成机构丙")
+			tc.mutate(&item)
+			if err := (&Dataset{Cases: []GroundTruthCase{item}}).Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q validation error, got %v", tc.want, err)
+			}
+		})
 	}
 }

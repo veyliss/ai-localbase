@@ -97,6 +97,7 @@ backend/eval/data/*
 !backend/eval/data/.gitkeep
 # This is a reviewed, synthetic corpus for offline regression tests.
 !backend/eval/data/ground_truth_v1.small.json
+!backend/eval/data/ground_truth_hard_v1.json
 
 # Evaluation fix documents (temporary analysis files)
 EVALUATION_FIX.md
@@ -106,6 +107,15 @@ EVALUATION_FIX_SUMMARY.md
 backend/eval/fixtures/*
 !backend/eval/fixtures/public-v1/
 !backend/eval/fixtures/public-v1/**
+!backend/eval/fixtures/hard-v1/
+backend/eval/fixtures/hard-v1/*
+!backend/eval/fixtures/hard-v1/README.md
+!backend/eval/fixtures/hard-v1/harbor-operations.md
+!backend/eval/fixtures/hard-v1/harbor-review.md
+!backend/eval/fixtures/hard-v1/long-handbook.md
+!backend/eval/fixtures/hard-v1/manifest.json
+!backend/eval/fixtures/hard-v1/parallel-projects.md
+!backend/eval/fixtures/hard-v1/support-log.md
 
 # Logs
 *.log

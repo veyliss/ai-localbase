@@ -7,13 +7,18 @@ import (
 	"time"
 )
 
+// Query is one evaluation request: the current question plus the turns before it.
+type Query struct {
+	CaseID   string
+	Question string
+	History  []ConversationTurn
+}
+
 // RetrievalFunc 检索函数签名（由调用方注入，可 mock）
-// 输入 question，返回检索到的 chunks 和耗时
-type RetrievalFunc func(ctx context.Context, question string) (chunks []RetrievedChunkInfo, latency time.Duration, err error)
+type RetrievalFunc func(ctx context.Context, query Query) (chunks []RetrievedChunkInfo, latency time.Duration, err error)
 
 // GenerationFunc LLM 生成函数签名（由调用方注入，可 mock）
-// 输入 question 和上下文 chunks，返回答案和耗时
-type GenerationFunc func(ctx context.Context, question string, chunks []RetrievedChunkInfo) (answer string, latency time.Duration, err error)
+type GenerationFunc func(ctx context.Context, query Query, chunks []RetrievedChunkInfo) (answer string, latency time.Duration, err error)
 
 // EvaluatorConfig 评估器配置
 type EvaluatorConfig struct {
@@ -98,10 +103,13 @@ func (e *Evaluator) EvaluateCase(ctx context.Context, gt GroundTruthCase) (CaseR
 		Question:    gt.Question,
 		GroundTruth: gt,
 		HitRank:     -1, // 默认未命中
+		SpanHitRank: -1,
 	}
 
+	query := Query{CaseID: gt.ID, Question: gt.Question, History: append([]ConversationTurn(nil), gt.History...)}
+
 	// 1. 执行检索
-	chunks, retrievalLatency, err := e.retrieval(ctx, gt.Question)
+	chunks, retrievalLatency, err := e.retrieval(ctx, query)
 	result.RetrievalLatency = retrievalLatency
 	if err != nil {
 		return result, fmt.Errorf("retrieval failed: %w", err)
@@ -114,13 +122,18 @@ func (e *Evaluator) EvaluateCase(ctx context.Context, gt GroundTruthCase) (CaseR
 	result.ChunkHit = classification.ChunkHit
 	result.AnswerSnippetHit = classification.AnswerSnippetHit
 	result.DirectEvidenceHit = classification.DirectEvidenceHit
+	result.SpanEvaluated = classification.SpanEvaluated
+	result.SpanHit = classification.SpanHit
+	result.SpanHitRank = classification.SpanRank
+	result.EvidenceRecall = classification.EvidenceRecall
+	result.CompleteEvidence = classification.CompleteEvidence
 	if classification.Hit {
 		result.HitRank = classification.Rank
 		result.ReciprocalRank = 1.0 / float64(classification.Rank)
 	}
 
 	// 3. 执行生成
-	answer, generationLatency, err := e.generation(ctx, gt.Question, chunks)
+	answer, generationLatency, err := e.generation(ctx, query, chunks)
 	result.GenerationLatency = generationLatency
 	if err != nil {
 		return result, fmt.Errorf("generation failed: %w", err)

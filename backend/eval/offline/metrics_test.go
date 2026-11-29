@@ -1,6 +1,7 @@
 package offline
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -340,4 +341,100 @@ func TestEnabledCasesKeepsLegacyAndApprovedCases(t *testing.T) {
 	}}).EnabledCases()
 
 	assert.Equal(t, []string{"legacy", "approved"}, []string{dataset.Cases[0].ID, dataset.Cases[1].ID})
+}
+
+func TestEvidenceSpansDecideHitInsteadOfLenientSnippets(t *testing.T) {
+	// The sibling chunk differs only by year, so the bigram snippet score passes
+	// a lenient threshold even though it is the wrong evidence.
+	gt := GroundTruthCase{
+		AnswerSnippets: []string{"示例机构成立于1900年"},
+		EvidenceSpans:  []EvidenceSpan{{DocumentID: "doc-a", CharStart: 100, CharEnd: 110}},
+	}
+	result := CaseResult{RetrievedChunks: []RetrievedChunkInfo{
+		{DocumentID: "doc-a", CharStart: 0, CharEnd: 40, Text: "示例机构成立于1898年。"},
+		{DocumentID: "doc-a", CharStart: 96, CharEnd: 103, Text: "前文"},
+		{DocumentID: "doc-a", CharStart: 103, CharEnd: 140, Text: "示例机构成立于1900年。"},
+	}}
+
+	classification := ClassifyHit(result, gt, 0.4)
+	if !classification.AnswerSnippetHit {
+		t.Fatal("fixture must reproduce the lenient snippet hit on the wrong year")
+	}
+	if !classification.SpanEvaluated || !classification.Hit || classification.Rank != 3 || classification.SpanRank != 3 {
+		t.Fatalf("expected the span hit at rank 3 to decide the primary hit, got %#v", classification)
+	}
+	if !classification.DirectEvidenceHit || !classification.DocumentHit || !classification.CompleteEvidence || classification.EvidenceRecall != 1 {
+		t.Fatalf("expected complete span coverage from the chunk union, got %#v", classification)
+	}
+
+	result.RetrievedChunks = result.RetrievedChunks[:2]
+	classification = ClassifyHit(result, gt, 0.4)
+	if classification.Hit || classification.Rank != -1 || classification.DirectEvidenceHit || classification.CompleteEvidence {
+		t.Fatalf("a 30%% overlap and a wrong-year snippet must not count as a hit, got %#v", classification)
+	}
+	assert.InDelta(t, 0.3, classification.EvidenceRecall, 0.0001)
+	assert.Equal(t, FailureCategoryCitationMismatch, ClassifyFailure(result, gt, 0.4).Category)
+}
+
+func TestEvidenceSpansMeasureRecallAcrossDocumentsAndFlagUnlocatedChunks(t *testing.T) {
+	gt := GroundTruthCase{EvidenceSpans: []EvidenceSpan{
+		{DocumentID: "doc-a", CharStart: 0, CharEnd: 10},
+		{DocumentID: "doc-b", CharStart: 50, CharEnd: 70},
+	}}
+	result := CaseResult{RetrievedChunks: []RetrievedChunkInfo{
+		{DocumentID: "doc-other", CharStart: 0, CharEnd: 100},
+		{DocumentID: "doc-a", CharStart: 0, CharEnd: 30},
+		{DocumentID: "doc-b"},
+	}}
+
+	classification := ClassifyHit(result, gt, 0.5)
+	if !classification.Hit || classification.Rank != 2 || classification.CompleteEvidence {
+		t.Fatalf("expected a partial multi-span hit at rank 2, got %#v", classification)
+	}
+	assert.InDelta(t, 10.0/30.0, classification.EvidenceRecall, 0.0001)
+	if classification.UnlocatedChunks != 1 {
+		t.Fatalf("expected the offset-less chunk of a target document to be flagged, got %#v", classification)
+	}
+
+	missed := CaseResult{RetrievedChunks: []RetrievedChunkInfo{{DocumentID: "doc-b"}}}
+	failure := ClassifyFailure(missed, gt, 0.5)
+	if failure.Category != FailureCategoryDatasetIssue || !strings.Contains(failure.Reason, "字符偏移") {
+		t.Fatalf("an unlocatable miss must not be reported as a retrieval miss, got %#v", failure)
+	}
+}
+
+func TestAggregateDividesEvidenceRatesByAnnotatedCases(t *testing.T) {
+	gts := []GroundTruthCase{
+		{ID: "document-only", SourceDocuments: []SourceDocument{{DocumentID: "doc-1"}}},
+		{ID: "snippet-only", AnswerSnippets: []string{"合成证据"}},
+		{ID: "chunk-and-snippet", SourceDocuments: []SourceDocument{{DocumentID: "doc-3", ChunkID: "chunk-3"}}, AnswerSnippets: []string{"目标片段"}},
+		{ID: "span", EvidenceSpans: []EvidenceSpan{{DocumentID: "doc-4", CharStart: 10, CharEnd: 20}}},
+		{ID: "no-answer", AnswerType: "no_answer"},
+	}
+	results := []CaseResult{
+		{CaseID: "document-only", RetrievedChunks: []RetrievedChunkInfo{{DocumentID: "doc-1"}}},
+		{CaseID: "snippet-only", RetrievedChunks: []RetrievedChunkInfo{{Text: "包含合成证据"}}},
+		{CaseID: "chunk-and-snippet", RetrievedChunks: []RetrievedChunkInfo{{DocumentID: "doc-3", ChunkID: "chunk-other", Text: "无关"}}},
+		{CaseID: "span", RetrievedChunks: []RetrievedChunkInfo{{DocumentID: "doc-x"}, {DocumentID: "doc-4", CharStart: 12, CharEnd: 40}}},
+		{CaseID: "no-answer"},
+	}
+
+	metrics := Aggregate(results, gts, 0.5)
+	assert.Equal(t, 4, metrics.AnswerableCases)
+	assert.InDelta(t, 3.0/4.0, metrics.HitRate, 0.0001)
+	assert.InDelta(t, (1+1+0+0.5)/4.0, metrics.MRR, 0.0001)
+	assert.Equal(t, 3, metrics.DocumentAnnotatedCases)
+	assert.InDelta(t, 1, metrics.DocumentHitRate, 0.0001)
+	assert.Equal(t, 1, metrics.ChunkAnnotatedCases)
+	assert.InDelta(t, 0, metrics.ChunkHitRate, 0.0001)
+	assert.Equal(t, 2, metrics.SnippetAnnotatedCases)
+	assert.InDelta(t, 0.5, metrics.AnswerSnippetHitRate, 0.0001)
+	assert.Equal(t, 3, metrics.DirectEvidenceAnnotatedCases)
+	assert.InDelta(t, 2.0/3.0, metrics.DirectEvidenceHitRate, 0.0001)
+	assert.Equal(t, 1, metrics.SpanAnnotatedCases)
+	assert.InDelta(t, 1, metrics.SpanHitRate, 0.0001)
+	assert.InDelta(t, 0.5, metrics.SpanMRR, 0.0001)
+	assert.InDelta(t, 0.8, metrics.EvidenceRecall, 0.0001)
+	assert.InDelta(t, 0, metrics.CompleteEvidenceRate, 0.0001)
+	assert.Equal(t, 0, metrics.SpanUnlocatedChunks)
 }

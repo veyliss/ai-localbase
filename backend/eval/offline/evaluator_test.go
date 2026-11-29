@@ -31,7 +31,7 @@ func TestEvaluatorUsesConfiguredConcurrencyAndPreservesOrder(t *testing.T) {
 		<-arrived
 		close(release)
 	}()
-	retrieval := func(ctx context.Context, question string) ([]RetrievedChunkInfo, time.Duration, error) {
+	retrieval := func(ctx context.Context, query Query) ([]RetrievedChunkInfo, time.Duration, error) {
 		current := atomic.AddInt32(&active, 1)
 		for {
 			previous := atomic.LoadInt32(&maxActive)
@@ -49,9 +49,9 @@ func TestEvaluatorUsesConfiguredConcurrencyAndPreservesOrder(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			return nil, 0, fmt.Errorf("concurrency barrier timed out: retrievals never overlapped")
 		}
-		return []RetrievedChunkInfo{{Text: "证据-" + question[len("问题-"):]}}, time.Since(startedAt), nil
+		return []RetrievedChunkInfo{{Text: "证据-" + query.Question[len("问题-"):]}}, time.Since(startedAt), nil
 	}
-	generation := func(ctx context.Context, question string, chunks []RetrievedChunkInfo) (string, time.Duration, error) {
+	generation := func(ctx context.Context, _ Query, chunks []RetrievedChunkInfo) (string, time.Duration, error) {
 		return chunks[0].Text, time.Millisecond, nil
 	}
 
@@ -78,10 +78,10 @@ func TestEvaluatorUsesConfiguredConcurrencyAndPreservesOrder(t *testing.T) {
 
 func TestEvaluatorTreatsExpectedNoAnswerAsCorrect(t *testing.T) {
 	answer := "无法确认，现有资料没有提供该信息。"
-	retrieval := func(ctx context.Context, question string) ([]RetrievedChunkInfo, time.Duration, error) {
+	retrieval := func(ctx context.Context, _ Query) ([]RetrievedChunkInfo, time.Duration, error) {
 		return nil, time.Millisecond, nil
 	}
-	generation := func(ctx context.Context, question string, chunks []RetrievedChunkInfo) (string, time.Duration, error) {
+	generation := func(ctx context.Context, _ Query, chunks []RetrievedChunkInfo) (string, time.Duration, error) {
 		return answer, time.Millisecond, nil
 	}
 
@@ -123,11 +123,11 @@ func TestEvaluatorPreservesRetrievalMetricsOnGenerationFailure(t *testing.T) {
 		{KnowledgeBaseID: "other-kb", DocumentID: "other-doc", ChunkID: "other-chunk", Text: "无关内容"},
 		{KnowledgeBaseID: "synthetic-kb", DocumentID: "synthetic-doc", ChunkID: "synthetic-chunk", Text: "目标证据"},
 	}
-	retrieval := func(context.Context, string) ([]RetrievedChunkInfo, time.Duration, error) {
+	retrieval := func(context.Context, Query) ([]RetrievedChunkInfo, time.Duration, error) {
 		return chunks, 7 * time.Millisecond, nil
 	}
 	generationError := fmt.Errorf("模型调用失败")
-	generation := func(context.Context, string, []RetrievedChunkInfo) (string, time.Duration, error) {
+	generation := func(context.Context, Query, []RetrievedChunkInfo) (string, time.Duration, error) {
 		return "不应被评估的降级摘要", 11 * time.Millisecond, generationError
 	}
 	evaluator := NewEvaluator(retrieval, generation, EvaluatorConfig{})
@@ -155,7 +155,7 @@ func TestEvaluatorPreservesRetrievalMetricsOnGenerationFailure(t *testing.T) {
 	}
 	failedMetrics := Aggregate(failedResults, dataset.Cases, 0.5)
 
-	generation = func(context.Context, string, []RetrievedChunkInfo) (string, time.Duration, error) {
+	generation = func(context.Context, Query, []RetrievedChunkInfo) (string, time.Duration, error) {
 		return "目标证据", 11 * time.Millisecond, nil
 	}
 	successfulResults, err := NewEvaluator(retrieval, generation, EvaluatorConfig{}).Run(context.Background(), dataset)
@@ -176,10 +176,10 @@ func TestEvaluatorPreservesRetrievalMetricsOnGenerationFailure(t *testing.T) {
 
 func TestEvaluatorDoesNotTreatGenerationFailureAsCorrectNoAnswer(t *testing.T) {
 	gt := GroundTruthCase{ID: "synthetic-no-answer", Question: "资料没有答案", AnswerType: "no_answer"}
-	retrieval := func(context.Context, string) ([]RetrievedChunkInfo, time.Duration, error) {
+	retrieval := func(context.Context, Query) ([]RetrievedChunkInfo, time.Duration, error) {
 		return nil, time.Millisecond, nil
 	}
-	generation := func(context.Context, string, []RetrievedChunkInfo) (string, time.Duration, error) {
+	generation := func(context.Context, Query, []RetrievedChunkInfo) (string, time.Duration, error) {
 		return "无法确认", time.Millisecond, fmt.Errorf("模型调用失败")
 	}
 	results, err := NewEvaluator(retrieval, generation, EvaluatorConfig{}).Run(context.Background(), &Dataset{Cases: []GroundTruthCase{gt}})
@@ -192,5 +192,42 @@ func TestEvaluatorDoesNotTreatGenerationFailureAsCorrectNoAnswer(t *testing.T) {
 	metrics := Aggregate(results, []GroundTruthCase{gt}, 0.5)
 	if metrics.NoAnswerCorrectCases != 0 || metrics.NoAnswerAccuracy != 0 || metrics.FaithfulnessEvaluatedCases != 0 {
 		t.Fatalf("generation failure polluted answer metrics: %#v", metrics)
+	}
+}
+
+func TestEvaluatorPassesHistoryToRetrievalAndGeneration(t *testing.T) {
+	history := []ConversationTurn{
+		{Role: "user", Content: "介绍一下合成机构。"},
+		{Role: "assistant", Content: "合成机构成立于2012年。"},
+	}
+	gt := GroundTruthCase{
+		ID: "follow-up", Question: "它的负责人是谁？", Answer: "合成负责人", AnswerSnippets: []string{"合成负责人"},
+		AnswerType: "extractive", Difficulty: "hard", History: history,
+	}
+	var retrievalQuery, generationQuery Query
+	retrieval := func(_ context.Context, query Query) ([]RetrievedChunkInfo, time.Duration, error) {
+		retrievalQuery = query
+		return []RetrievedChunkInfo{{Text: "合成负责人"}}, time.Millisecond, nil
+	}
+	generation := func(_ context.Context, query Query, _ []RetrievedChunkInfo) (string, time.Duration, error) {
+		generationQuery = query
+		return "合成负责人", time.Millisecond, nil
+	}
+	result, err := NewEvaluator(retrieval, generation, EvaluatorConfig{}).EvaluateCase(context.Background(), gt)
+	if err != nil {
+		t.Fatalf("evaluate follow-up case: %v", err)
+	}
+	for name, query := range map[string]Query{"retrieval": retrievalQuery, "generation": generationQuery} {
+		if query.CaseID != gt.ID || query.Question != gt.Question || len(query.History) != len(history) {
+			t.Fatalf("%s lost query identity or history: %#v", name, query)
+		}
+		for index := range history {
+			if query.History[index] != history[index] {
+				t.Fatalf("%s changed history turn %d: %#v", name, index, query.History[index])
+			}
+		}
+	}
+	if result.HitRank <= 0 || result.LLMAnswer != "合成负责人" {
+		t.Fatalf("follow-up evaluation did not complete: %#v", result)
 	}
 }

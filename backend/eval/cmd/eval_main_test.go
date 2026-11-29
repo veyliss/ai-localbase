@@ -367,7 +367,7 @@ func TestRealEvalGenerationPreservesRetrievalSummary(t *testing.T) {
 		{{Text: "本地合成证据。"}},
 		nil,
 	} {
-		answer, latency, err := runtime.generation(context.Background(), "测试问题", chunks)
+		answer, latency, err := runtime.generation(context.Background(), offline.Query{Question: "测试问题"}, chunks)
 		if err != nil || answer != buildSummaryAnswer("测试问题", chunks) {
 			t.Fatalf("summary mode changed: answer=%q err=%v", answer, err)
 		}
@@ -385,7 +385,7 @@ func TestRealEvalGenerationRejectsMissingChatModel(t *testing.T) {
 			return model.ChatCompletionResponse{}, nil
 		}),
 	}
-	answer, _, err := runtime.generation(context.Background(), "测试问题", []offline.RetrievedChunkInfo{{Text: "摘要不应替代模型答案。"}})
+	answer, _, err := runtime.generation(context.Background(), offline.Query{Question: "测试问题"}, []offline.RetrievedChunkInfo{{Text: "摘要不应替代模型答案。"}})
 	if err == nil || !strings.Contains(err.Error(), "未配置 Chat 模型") || answer != "" {
 		t.Fatalf("expected missing model error without a summary answer, got answer=%q err=%v", answer, err)
 	}
@@ -419,7 +419,7 @@ func TestRealEvalGenerationRejectsInvalidModelResults(t *testing.T) {
 				}
 				return tc.resp, tc.err
 			}))
-			answer, latency, err := runtime.generation(ctx, "测试问题", []offline.RetrievedChunkInfo{{Text: "本地合成证据。"}})
+			answer, latency, err := runtime.generation(ctx, offline.Query{Question: "测试问题"}, []offline.RetrievedChunkInfo{{Text: "本地合成证据。"}})
 			if err == nil || !strings.Contains(err.Error(), tc.reason) || answer != "" {
 				t.Fatalf("expected explicit %s error without an answer, got answer=%q err=%v", tc.reason, answer, err)
 			}
@@ -472,7 +472,7 @@ func TestRealEvalGenerationWithLocalHTTPModel(t *testing.T) {
 			defer server.Close()
 			runtime := newGenerationTestRuntime(t, service.NewLLMService())
 			runtime.overrides.evalChatBaseURL = server.URL
-			answer, _, err := runtime.generation(context.Background(), "测试问题", []offline.RetrievedChunkInfo{{Text: evidence}})
+			answer, _, err := runtime.generation(context.Background(), offline.Query{Question: "测试问题"}, []offline.RetrievedChunkInfo{{Text: evidence}})
 			if requests.Load() == 0 {
 				t.Fatal("real LLM mode did not call the local model stub")
 			}
@@ -489,6 +489,29 @@ func TestRealEvalGenerationWithLocalHTTPModel(t *testing.T) {
 				t.Fatalf("expected model content, got answer=%q err=%v", answer, err)
 			}
 		})
+	}
+}
+
+func TestRealEvalGenerationForwardsConversationHistory(t *testing.T) {
+	history := []offline.ConversationTurn{
+		{Role: "user", Content: "介绍一下合成机构。"},
+		{Role: "assistant", Content: "合成机构成立于2012年。"},
+	}
+	runtime := newGenerationTestRuntime(t, evalLLMClientFunc(func(_ context.Context, req model.ChatCompletionRequest) (model.ChatCompletionResponse, error) {
+		if len(req.Messages) != 3 {
+			t.Fatalf("expected two history turns plus the current prompt, got %#v", req.Messages)
+		}
+		if req.Messages[0].Role != "user" || req.Messages[0].Content != history[0].Content || req.Messages[1].Role != "assistant" || req.Messages[1].Content != history[1].Content {
+			t.Fatalf("history order or content changed: %#v", req.Messages)
+		}
+		if req.Messages[2].Role != "user" || !strings.Contains(req.Messages[2].Content, "合成证据") || !strings.Contains(req.Messages[2].Content, "它的负责人是谁？") {
+			t.Fatalf("current prompt lost question or evidence: %#v", req.Messages[2])
+		}
+		return model.ChatCompletionResponse{Choices: []model.ChatCompletionChoice{{Message: model.ChatMessage{Content: "合成答案"}}}}, nil
+	}))
+	answer, _, err := runtime.generation(context.Background(), offline.Query{Question: "它的负责人是谁？", History: history}, []offline.RetrievedChunkInfo{{Text: "合成证据"}})
+	if err != nil || answer != "合成答案" {
+		t.Fatalf("history-aware generation failed: answer=%q err=%v", answer, err)
 	}
 }
 

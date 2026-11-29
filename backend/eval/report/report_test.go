@@ -222,10 +222,10 @@ func TestReportPreservesRetrievalHitWhenGenerationFails(t *testing.T) {
 			ChunkID:         "synthetic-chunk",
 		}},
 	}
-	retrieval := func(context.Context, string) ([]offline.RetrievedChunkInfo, time.Duration, error) {
+	retrieval := func(context.Context, offline.Query) ([]offline.RetrievedChunkInfo, time.Duration, error) {
 		return []offline.RetrievedChunkInfo{{KnowledgeBaseID: "synthetic-kb", DocumentID: "synthetic-doc", ChunkID: "synthetic-chunk", Text: "合成证据"}}, time.Millisecond, nil
 	}
-	generation := func(context.Context, string, []offline.RetrievedChunkInfo) (string, time.Duration, error) {
+	generation := func(context.Context, offline.Query, []offline.RetrievedChunkInfo) (string, time.Duration, error) {
 		return "", time.Millisecond, fmt.Errorf("真实 LLM 生成失败：模型调用失败")
 	}
 	dataset := &offline.Dataset{Cases: []offline.GroundTruthCase{gt}}
@@ -266,14 +266,14 @@ func TestSyntheticRuntimeFailureCannotHideBehindOrdinaryMisses(t *testing.T) {
 	}}
 	build := func(runID string, ordinaryMisses, generationFailure bool) *Report {
 		t.Helper()
-		retrieval := func(_ context.Context, question string) ([]offline.RetrievedChunkInfo, time.Duration, error) {
-			if ordinaryMisses && question != "case-1" {
+		retrieval := func(_ context.Context, query offline.Query) ([]offline.RetrievedChunkInfo, time.Duration, error) {
+			if ordinaryMisses && query.Question != "case-1" {
 				return nil, time.Millisecond, nil
 			}
 			return []offline.RetrievedChunkInfo{{Text: "合成证据"}}, time.Millisecond, nil
 		}
-		generation := func(_ context.Context, question string, chunks []offline.RetrievedChunkInfo) (string, time.Duration, error) {
-			if generationFailure && question == "case-3" {
+		generation := func(_ context.Context, query offline.Query, chunks []offline.RetrievedChunkInfo) (string, time.Duration, error) {
+			if generationFailure && query.Question == "case-3" {
 				return "", time.Millisecond, fmt.Errorf("synthetic generation failure")
 			}
 			if len(chunks) == 0 {
@@ -319,6 +319,116 @@ func TestSyntheticRuntimeFailureCannotHideBehindOrdinaryMisses(t *testing.T) {
 	}
 	if comparison := Compare(baseline, healthy); !comparison.Comparable || len(comparison.Metrics) != 8 {
 		t.Fatalf("ordinary miss baseline must remain comparable: %#v", comparison)
+	}
+}
+
+func TestReportRecordsAnnotationDenominatorsAndSpanMetrics(t *testing.T) {
+	dataset := &offline.Dataset{Cases: []offline.GroundTruthCase{{
+		ID: "span-case", Question: "合成证据在哪里", Answer: "合成证据", AnswerSnippets: []string{"合成证据"},
+		EvidenceSpans: []offline.EvidenceSpan{{DocumentID: "synthetic-doc", CharStart: 10, CharEnd: 20}},
+	}}}
+	results := []offline.CaseResult{{
+		CaseID: "span-case", Question: "合成证据在哪里", HitRank: 1, DocumentHit: true, DirectEvidenceHit: true,
+		SpanEvaluated: true, SpanHit: true, SpanHitRank: 1, EvidenceRecall: 0.5,
+		RetrievedChunks: []offline.RetrievedChunkInfo{{DocumentID: "synthetic-doc", CharStart: 15, CharEnd: 40}},
+	}}
+	rpt := BuildReport("span", "<memory>", results, dataset, 0.5)
+	if rpt.MetricsVersion != CurrentMetricsVersion || rpt.Metrics.DocumentAnnotatedCases != 1 || rpt.Metrics.SnippetAnnotatedCases != 1 || rpt.Metrics.SpanAnnotatedCases != 1 {
+		t.Fatalf("report lost annotation counts or metric version: %#v", rpt)
+	}
+	if rpt.Metrics.SpanHitRate != 1 || rpt.Metrics.EvidenceRecall != 0.5 || rpt.Metrics.CompleteEvidenceRate != 0 {
+		t.Fatalf("report lost span metrics: %#v", rpt.Metrics)
+	}
+	path := filepath.Join(t.TempDir(), "span.md")
+	if err := rpt.WriteMarkdown(path); err != nil {
+		t.Fatalf("write span report: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read span report: %v", err)
+	}
+	for _, want := range []string{"证据区间命中率", "证据覆盖率", "标注 1 用例", "指标版本 | 2"} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("span report is missing %q: %s", want, data)
+		}
+	}
+}
+
+func TestCompareRejectsMetricVersionAndAnnotationMismatch(t *testing.T) {
+	dataset := &offline.Dataset{Cases: []offline.GroundTruthCase{{
+		ID: "span-case", Question: "合成问题", Answer: "合成答案", AnswerType: "extractive",
+		EvidenceSpans: []offline.EvidenceSpan{{DocumentID: "synthetic-doc", CharStart: 0, CharEnd: 4}},
+	}}}
+	results := []offline.CaseResult{{
+		CaseID: "span-case", Question: "合成问题", HitRank: 1, DocumentHit: true, DirectEvidenceHit: true,
+		SpanEvaluated: true, SpanHit: true, SpanHitRank: 1, EvidenceRecall: 1, CompleteEvidence: true,
+		RetrievedChunks: []offline.RetrievedChunkInfo{{DocumentID: "synthetic-doc", CharStart: 0, CharEnd: 4}},
+	}}
+	baseline := BuildReport("baseline", "<memory>", results, dataset, 0.5)
+	candidate := BuildReport("candidate", "<memory>", results, dataset, 0.5)
+	baseline.GenerationMode = GenerationModeMock
+	candidate.GenerationMode = GenerationModeMock
+	comparison := Compare(baseline, candidate)
+	if !comparison.Comparable || len(comparison.Metrics) != 12 {
+		t.Fatalf("expected comparable span reports with four extra metrics, got %#v", comparison)
+	}
+
+	candidate.MetricsVersion = 1
+	comparison = Compare(baseline, candidate)
+	if comparison.Comparable || len(comparison.Metrics) != 0 || !strings.Contains(strings.Join(comparison.Reasons, "；"), "指标版本不一致") {
+		t.Fatalf("different metric versions must not be compared: %#v", comparison)
+	}
+	candidate.MetricsVersion = CurrentMetricsVersion
+	candidate.Metrics.DocumentAnnotatedCases++
+	comparison = Compare(baseline, candidate)
+	if comparison.Comparable || !strings.Contains(strings.Join(comparison.Reasons, "；"), "证据标注口径不一致") {
+		t.Fatalf("different annotation denominators must not be compared: %#v", comparison)
+	}
+}
+
+func TestDiagnosticReportsCannotSupportStrategyComparison(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		update func(*Report)
+		reason string
+	}{
+		{"unlocated chunks", func(r *Report) { r.Metrics.SpanUnlocatedChunks = 2 }, "无法定位字符偏移"},
+		{"bypassed preflight", func(r *Report) { r.PreflightWarnings = []string{"fixture 校验未通过"} }, "fixture 校验未通过"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			healthy := syntheticQualityReport("healthy", GenerationModeLLM)
+			diagnostic := syntheticQualityReport("diagnostic", GenerationModeLLM)
+			tc.update(diagnostic)
+			root := t.TempDir()
+			path := filepath.Join(root, "diagnostic.json")
+			if err := diagnostic.WriteJSON(path); err != nil {
+				t.Fatalf("write diagnostic report: %v", err)
+			}
+			loaded, err := LoadJSON(path)
+			if err != nil {
+				t.Fatalf("load diagnostic report: %v", err)
+			}
+			if len(diagnostic.PreflightWarnings) > 0 {
+				markdownPath := filepath.Join(root, "diagnostic.md")
+				if err := loaded.WriteMarkdown(markdownPath); err != nil {
+					t.Fatalf("write diagnostic Markdown: %v", err)
+				}
+				markdown, err := os.ReadFile(markdownPath)
+				if err != nil || !strings.Contains(string(markdown), "## 预检失败") || !strings.Contains(string(markdown), tc.reason) {
+					t.Fatalf("Markdown lost the preflight warning: %s, err=%v", markdown, err)
+				}
+			}
+			for _, pair := range [][2]*Report{{healthy, loaded}, {loaded, healthy}} {
+				comparison := Compare(pair[0], pair[1])
+				if comparison.Comparable || len(comparison.Metrics) > 0 || !strings.Contains(strings.Join(comparison.Reasons, " "), tc.reason) {
+					t.Fatalf("diagnostic report supported a comparison: %#v", comparison)
+				}
+				decision := RecommendStrategy(pair[0], []StrategyCandidate{{Name: "candidate", Report: pair[1]}}, DefaultStrategyPolicy())
+				if decision.Approved {
+					t.Fatalf("diagnostic report supported strategy approval: %#v", decision)
+				}
+			}
+		})
 	}
 }
 

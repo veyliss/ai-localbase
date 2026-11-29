@@ -26,6 +26,11 @@ type CaseResult struct {
 	SupportedClaimCount   int
 	UnsupportedClaimCount int
 	FaithfulnessEvaluated bool
+	SpanEvaluated         bool
+	SpanHit               bool
+	SpanHitRank           int // 首个覆盖金标区间的排名，-1 表示未覆盖
+	EvidenceRecall        float64
+	CompleteEvidence      bool
 	HitRank               int     // 第一个命中的排名，-1 表示未命中
 	ReciprocalRank        float64 // 1/HitRank，未命中为 0
 	Error                 string  // 运行时错误信息（若有）
@@ -40,6 +45,10 @@ type RetrievedChunkInfo struct {
 	ChunkID         string
 	Text            string
 	Score           float64
+	// CharStart/CharEnd are rune offsets in the document's extracted text;
+	// CharEnd <= CharStart means the chunk could not be located.
+	CharStart int
+	CharEnd   int
 }
 
 // AggregateMetrics 聚合后的评估指标
@@ -57,9 +66,25 @@ type AggregateMetrics struct {
 	// answer itself.
 	AnswerSnippetHitRate float64
 	// DirectEvidenceHitRate is a retrieval-layer rate: returned chunks match an
-	// annotated chunk or answer snippet.
+	// annotated chunk, answer snippet or evidence span.
 	DirectEvidenceHitRate float64
-	FaithfulnessScore     float64
+	// Each rate above divides by the answerable cases that carry the matching
+	// annotation, so unannotated cases no longer count as misses.
+	DocumentAnnotatedCases       int
+	ChunkAnnotatedCases          int
+	SnippetAnnotatedCases        int
+	DirectEvidenceAnnotatedCases int
+	SpanAnnotatedCases           int
+	SpanHitRate                  float64
+	SpanMRR                      float64
+	// EvidenceRecall is the mean share of gold evidence characters covered by
+	// the union of returned chunks.
+	EvidenceRecall       float64
+	CompleteEvidenceRate float64
+	// SpanUnlocatedChunks counts returned chunks of target documents without
+	// usable offsets; any non-zero value makes span metrics untrustworthy.
+	SpanUnlocatedChunks int
+	FaithfulnessScore   float64
 	// HallucinationRate is the answer-level rate of answers with at least one
 	// unsupported claim among answers with claims that can be evaluated.
 	HallucinationRate float64
@@ -82,7 +107,16 @@ type HitClassification struct {
 	AnswerSnippetHit  bool
 	DirectEvidenceHit bool
 	Rank              int
+	SpanEvaluated     bool
+	SpanHit           bool
+	SpanRank          int
+	EvidenceRecall    float64
+	CompleteEvidence  bool
+	UnlocatedChunks   int
 }
+
+// A single chunk must cover at least this share of one gold span to count as a hit.
+const spanHitMinCoverage = 0.5
 
 const (
 	FailureCategoryRecallMiss        = "recall_miss"
@@ -223,16 +257,12 @@ func retrievedChunkMatchesDocument(chunk RetrievedChunkInfo, source SourceDocume
 }
 
 // ClassifyHit 拆分文档、Chunk、答案片段和直接证据四类命中，便于识别引用不支撑答案的情况。
+// 用例带有金标证据区间时，主命中与直接证据改为按字符区间判定。
 func ClassifyHit(result CaseResult, gt GroundTruthCase, threshold float64) HitClassification {
 	threshold = normalizeHitThreshold(threshold)
-	classification := HitClassification{Rank: -1}
-	hasExactChunkSource := false
-	for _, source := range gt.SourceDocuments {
-		if strings.TrimSpace(source.ChunkID) != "" {
-			hasExactChunkSource = true
-			break
-		}
-	}
+	classification := HitClassification{Rank: -1, SpanRank: -1}
+	exactChunk := hasExactChunkSource(gt)
+	spans := evaluateEvidenceSpans(result.RetrievedChunks, gt.EvidenceSpans)
 
 	for index, chunk := range result.RetrievedChunks {
 		rank := index + 1
@@ -242,6 +272,9 @@ func ClassifyHit(result CaseResult, gt GroundTruthCase, threshold float64) HitCl
 					classification.DocumentHit = true
 					break
 				}
+			}
+			if _, ok := spans.gold[strings.TrimSpace(chunk.DocumentID)]; ok {
+				classification.DocumentHit = true
 			}
 		}
 		if !classification.ChunkHit {
@@ -261,8 +294,8 @@ func ClassifyHit(result CaseResult, gt GroundTruthCase, threshold float64) HitCl
 			}
 		}
 		if classification.Rank == -1 {
-			if (hasExactChunkSource && classification.ChunkHit) ||
-				(!hasExactChunkSource && len(gt.SourceDocuments) > 0 && classification.DocumentHit) ||
+			if (exactChunk && classification.ChunkHit) ||
+				(!exactChunk && len(gt.SourceDocuments) > 0 && classification.DocumentHit) ||
 				(len(gt.SourceDocuments) == 0 && classification.AnswerSnippetHit) {
 				classification.Rank = rank
 			}
@@ -270,14 +303,135 @@ func ClassifyHit(result CaseResult, gt GroundTruthCase, threshold float64) HitCl
 	}
 
 	classification.DirectEvidenceHit = classification.ChunkHit || classification.AnswerSnippetHit
-	if hasExactChunkSource {
+	if exactChunk {
 		classification.Hit = classification.ChunkHit
 	} else if len(gt.SourceDocuments) > 0 {
 		classification.Hit = classification.DocumentHit
 	} else {
 		classification.Hit = classification.AnswerSnippetHit
 	}
+	if spans.evaluated {
+		classification.SpanEvaluated = true
+		classification.SpanHit = spans.hit
+		classification.SpanRank = spans.rank
+		classification.EvidenceRecall = spans.recall
+		classification.CompleteEvidence = spans.complete
+		classification.UnlocatedChunks = spans.unlocated
+		classification.Hit = spans.hit
+		classification.Rank = spans.rank
+		classification.DirectEvidenceHit = spans.hit
+	}
 	return classification
+}
+
+type charRange struct {
+	start int
+	end   int
+}
+
+func (r charRange) length() int {
+	return r.end - r.start
+}
+
+type spanEvaluation struct {
+	evaluated bool
+	gold      map[string][]charRange
+	hit       bool
+	rank      int
+	recall    float64
+	complete  bool
+	unlocated int
+}
+
+func evaluateEvidenceSpans(chunks []RetrievedChunkInfo, spans []EvidenceSpan) spanEvaluation {
+	evaluation := spanEvaluation{rank: -1}
+	for _, span := range spans {
+		documentID := strings.TrimSpace(span.DocumentID)
+		if documentID == "" || span.CharStart < 0 || span.CharEnd <= span.CharStart {
+			continue
+		}
+		if evaluation.gold == nil {
+			evaluation.gold = make(map[string][]charRange)
+		}
+		evaluation.gold[documentID] = append(evaluation.gold[documentID], charRange{span.CharStart, span.CharEnd})
+	}
+	if len(evaluation.gold) == 0 {
+		return evaluation
+	}
+	evaluation.evaluated = true
+
+	returned := make(map[string][]charRange)
+	for index, chunk := range chunks {
+		documentID := strings.TrimSpace(chunk.DocumentID)
+		goldRanges, ok := evaluation.gold[documentID]
+		if !ok {
+			continue
+		}
+		if chunk.CharStart < 0 || chunk.CharEnd <= chunk.CharStart {
+			evaluation.unlocated++
+			continue
+		}
+		chunkRange := charRange{chunk.CharStart, chunk.CharEnd}
+		returned[documentID] = append(returned[documentID], chunkRange)
+		if evaluation.hit {
+			continue
+		}
+		for _, goldRange := range goldRanges {
+			if float64(overlapLength(chunkRange, goldRange)) >= spanHitMinCoverage*float64(goldRange.length()) {
+				evaluation.hit = true
+				evaluation.rank = index + 1
+				break
+			}
+		}
+	}
+
+	evaluation.complete = true
+	goldChars, coveredChars := 0, 0
+	for documentID, goldRanges := range evaluation.gold {
+		union := mergeCharRanges(returned[documentID])
+		for _, goldRange := range goldRanges {
+			if coveredLength(union, goldRange) < goldRange.length() {
+				evaluation.complete = false
+			}
+		}
+		for _, goldRange := range mergeCharRanges(goldRanges) {
+			goldChars += goldRange.length()
+			coveredChars += coveredLength(union, goldRange)
+		}
+	}
+	evaluation.recall = float64(coveredChars) / float64(goldChars)
+	return evaluation
+}
+
+func overlapLength(a, b charRange) int {
+	return max(0, min(a.end, b.end)-max(a.start, b.start))
+}
+
+func mergeCharRanges(ranges []charRange) []charRange {
+	if len(ranges) == 0 {
+		return nil
+	}
+	sorted := append([]charRange(nil), ranges...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].start < sorted[j].start })
+	merged := []charRange{sorted[0]}
+	for _, current := range sorted[1:] {
+		last := &merged[len(merged)-1]
+		if current.start <= last.end {
+			last.end = max(last.end, current.end)
+			continue
+		}
+		merged = append(merged, current)
+	}
+	return merged
+}
+
+// coveredLength expects union to be disjoint, as returned by mergeCharRanges.
+func coveredLength(union []charRange, target charRange) int {
+	covered := 0
+	for _, item := range union {
+		covered += overlapLength(item, target)
+	}
+	return covered
 }
 
 // ClassifyFailure assigns a stable, coarse-grained root cause to an evaluation case.
@@ -314,10 +468,10 @@ func ClassifyFailure(result CaseResult, gt GroundTruthCase, threshold float64) F
 		}
 		return FailureClassification{}
 	}
-	if len(gt.SourceDocuments) == 0 && len(gt.AnswerSnippets) == 0 {
+	if len(gt.SourceDocuments) == 0 && len(gt.AnswerSnippets) == 0 && !classification.SpanEvaluated {
 		return FailureClassification{
 			Category: FailureCategoryDatasetIssue,
-			Reason:   "用例没有 source_documents 或 answer_snippets，无法判断证据是否正确",
+			Reason:   "用例没有 source_documents、answer_snippets 或证据区间，无法判断证据是否正确",
 		}
 	}
 	if !classification.DocumentHit {
@@ -330,6 +484,24 @@ func ClassifyFailure(result CaseResult, gt GroundTruthCase, threshold float64) F
 		return FailureClassification{
 			Category: FailureCategoryTableIntentMiss,
 			Reason:   "表格问题命中文档，但返回片段没有覆盖答案证据",
+		}
+	}
+	if classification.SpanEvaluated {
+		if classification.UnlocatedChunks > 0 {
+			return FailureClassification{
+				Category: FailureCategoryDatasetIssue,
+				Reason:   "目标文档的返回片段缺少字符偏移，无法按证据区间判定",
+			}
+		}
+		if classification.AnswerSnippetHit {
+			return FailureClassification{
+				Category: FailureCategoryCitationMismatch,
+				Reason:   "返回片段包含答案文字，但没有覆盖标注的证据区间",
+			}
+		}
+		return FailureClassification{
+			Category: FailureCategoryRankMiss,
+			Reason:   "命中了目标文档，但标注的证据区间未被召回或排名不足",
 		}
 	}
 	if classification.AnswerSnippetHit && !classification.ChunkHit {
@@ -438,42 +610,99 @@ func ComputeMRR(results []CaseResult, gts []GroundTruthCase, threshold float64) 
 	return sumReciprocalRank / float64(evaluated)
 }
 
-func computeClassificationRates(results []CaseResult, gts []GroundTruthCase, threshold float64) (document, chunk, snippet, direct float64) {
-	if len(results) == 0 {
-		return 0, 0, 0, 0
-	}
+type classificationRates struct {
+	document, chunk, snippet, direct                       float64
+	documentCases, chunkCases, snippetCases, directCases   int
+	spanCases, unlocatedChunks                             int
+	spanHitRate, spanMRR, evidenceRecall, completeEvidence float64
+}
+
+// Each rate divides by the answerable cases carrying the matching annotation;
+// an unannotated case cannot hit, so counting it would only dilute the rate.
+func computeClassificationRates(results []CaseResult, gts []GroundTruthCase, threshold float64) classificationRates {
+	var rates classificationRates
 	groundTruthByID := groundTruthIndex(gts)
-	var documentHits, chunkHits, snippetHits, directHits, evaluated int
+	var documentHits, chunkHits, snippetHits, directHits, spanHits, completeHits int
+	var spanReciprocalRanks, recallSum float64
 	for index, result := range results {
 		gt, ok := groundTruthForResult(result, index, gts, groundTruthByID)
-		if !ok {
+		if !ok || isNoAnswerCase(gt) {
 			continue
 		}
-		if isNoAnswerCase(gt) {
-			continue
-		}
-		evaluated++
 		classification := ClassifyHit(result, gt, threshold)
-		if classification.DocumentHit {
-			documentHits++
+		exactChunk := hasExactChunkSource(gt)
+		snippets := hasSnippetAnnotation(gt)
+		if hasSourceDocumentAnnotation(gt) || classification.SpanEvaluated {
+			rates.documentCases++
+			if classification.DocumentHit {
+				documentHits++
+			}
 		}
-		if classification.ChunkHit {
-			chunkHits++
+		if exactChunk {
+			rates.chunkCases++
+			if classification.ChunkHit {
+				chunkHits++
+			}
 		}
-		if classification.AnswerSnippetHit {
-			snippetHits++
+		if snippets {
+			rates.snippetCases++
+			if classification.AnswerSnippetHit {
+				snippetHits++
+			}
 		}
-		if classification.DirectEvidenceHit {
-			directHits++
+		if exactChunk || snippets || classification.SpanEvaluated {
+			rates.directCases++
+			if classification.DirectEvidenceHit {
+				directHits++
+			}
+		}
+		if classification.SpanEvaluated {
+			rates.spanCases++
+			rates.unlocatedChunks += classification.UnlocatedChunks
+			recallSum += classification.EvidenceRecall
+			if classification.SpanHit {
+				spanHits++
+				spanReciprocalRanks += 1 / float64(classification.SpanRank)
+			}
+			if classification.CompleteEvidence {
+				completeHits++
+			}
 		}
 	}
-	if evaluated == 0 {
-		return 0, 0, 0, 0
+	rates.document = ratio(float64(documentHits), rates.documentCases)
+	rates.chunk = ratio(float64(chunkHits), rates.chunkCases)
+	rates.snippet = ratio(float64(snippetHits), rates.snippetCases)
+	rates.direct = ratio(float64(directHits), rates.directCases)
+	rates.spanHitRate = ratio(float64(spanHits), rates.spanCases)
+	rates.spanMRR = ratio(spanReciprocalRanks, rates.spanCases)
+	rates.evidenceRecall = ratio(recallSum, rates.spanCases)
+	rates.completeEvidence = ratio(float64(completeHits), rates.spanCases)
+	return rates
+}
+
+func ratio(numerator float64, denominator int) float64 {
+	if denominator == 0 {
+		return 0
 	}
-	return float64(documentHits) / float64(evaluated),
-		float64(chunkHits) / float64(evaluated),
-		float64(snippetHits) / float64(evaluated),
-		float64(directHits) / float64(evaluated)
+	return numerator / float64(denominator)
+}
+
+func hasSourceDocumentAnnotation(gt GroundTruthCase) bool {
+	for _, source := range gt.SourceDocuments {
+		if strings.TrimSpace(source.DocumentID) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSnippetAnnotation(gt GroundTruthCase) bool {
+	for _, snippet := range gt.AnswerSnippets {
+		if strings.TrimSpace(snippet) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func computeFaithfulnessMetrics(results []CaseResult) (score, hallucinationRate, unsupportedClaimRate float64, evaluatedCases, unsupportedCases int) {
@@ -611,7 +840,7 @@ func Aggregate(results []CaseResult, gts []GroundTruthCase, threshold float64) A
 
 	hitRate := ComputeHitRate(results, gts, threshold)
 	mrr := ComputeMRR(results, gts, threshold)
-	documentHitRate, chunkHitRate, answerSnippetHitRate, directEvidenceHitRate := computeClassificationRates(results, gts, threshold)
+	rates := computeClassificationRates(results, gts, threshold)
 	answerableCases, noAnswerCases, noAnswerCorrectCases := computeCaseTypeMetrics(results, gts, threshold)
 	faithfulnessScore, hallucinationRate, unsupportedClaimRate, faithfulnessEvaluatedCases, unsupportedAnswerCases := computeFaithfulnessMetrics(results)
 	noAnswerAccuracy := 0.0
@@ -620,25 +849,35 @@ func Aggregate(results []CaseResult, gts []GroundTruthCase, threshold float64) A
 	}
 
 	return AggregateMetrics{
-		TotalCases:                 totalCases,
-		AnswerableCases:            answerableCases,
-		NoAnswerCases:              noAnswerCases,
-		NoAnswerCorrectCases:       noAnswerCorrectCases,
-		NoAnswerAccuracy:           noAnswerAccuracy,
-		HitRate:                    hitRate,
-		DocumentHitRate:            documentHitRate,
-		ChunkHitRate:               chunkHitRate,
-		AnswerSnippetHitRate:       answerSnippetHitRate,
-		DirectEvidenceHitRate:      directEvidenceHitRate,
-		FaithfulnessScore:          faithfulnessScore,
-		HallucinationRate:          hallucinationRate,
-		UnsupportedClaimRate:       unsupportedClaimRate,
-		FaithfulnessEvaluatedCases: faithfulnessEvaluatedCases,
-		UnsupportedAnswerCases:     unsupportedAnswerCases,
-		MRR:                        mrr,
-		LatencyRetrievalP50:        retrievalP50,
-		LatencyRetrievalP95:        retrievalP95,
-		LatencyGenerationP50:       generationP50,
-		LatencyGenerationP95:       generationP95,
+		TotalCases:                   totalCases,
+		AnswerableCases:              answerableCases,
+		NoAnswerCases:                noAnswerCases,
+		NoAnswerCorrectCases:         noAnswerCorrectCases,
+		NoAnswerAccuracy:             noAnswerAccuracy,
+		HitRate:                      hitRate,
+		DocumentHitRate:              rates.document,
+		ChunkHitRate:                 rates.chunk,
+		AnswerSnippetHitRate:         rates.snippet,
+		DirectEvidenceHitRate:        rates.direct,
+		DocumentAnnotatedCases:       rates.documentCases,
+		ChunkAnnotatedCases:          rates.chunkCases,
+		SnippetAnnotatedCases:        rates.snippetCases,
+		DirectEvidenceAnnotatedCases: rates.directCases,
+		SpanAnnotatedCases:           rates.spanCases,
+		SpanHitRate:                  rates.spanHitRate,
+		SpanMRR:                      rates.spanMRR,
+		EvidenceRecall:               rates.evidenceRecall,
+		CompleteEvidenceRate:         rates.completeEvidence,
+		SpanUnlocatedChunks:          rates.unlocatedChunks,
+		FaithfulnessScore:            faithfulnessScore,
+		HallucinationRate:            hallucinationRate,
+		UnsupportedClaimRate:         unsupportedClaimRate,
+		FaithfulnessEvaluatedCases:   faithfulnessEvaluatedCases,
+		UnsupportedAnswerCases:       unsupportedAnswerCases,
+		MRR:                          mrr,
+		LatencyRetrievalP50:          retrievalP50,
+		LatencyRetrievalP95:          retrievalP95,
+		LatencyGenerationP50:         generationP50,
+		LatencyGenerationP95:         generationP95,
 	}
 }

@@ -1,0 +1,402 @@
+{
+  "version": "hard-v1",
+  "generated_at": "2026-11-29",
+  "documents": [
+    {
+      "document_key": "long-handbook",
+      "path": "long-handbook.md",
+      "format": "markdown",
+      "sha256": "952b41c17a62382a2985ccb85b21cf2a26938f54cb8c8d32590e8b8270e318fd"
+    },
+    {
+      "document_key": "support-log",
+      "path": "support-log.md",
+      "format": "markdown",
+      "sha256": "de36c499787560d77a3f393863cfef0ae46f6e58e83becab8fb9e5c1d859b60f"
+    },
+    {
+      "document_key": "parallel-projects",
+      "path": "parallel-projects.md",
+      "format": "markdown",
+      "sha256": "c037a0f234781a5dd7dfdc9ab07721bd26340fcd1120109690f526001303784c"
+    },
+    {
+      "document_key": "harbor-operations",
+      "path": "harbor-operations.md",
+      "format": "markdown",
+      "sha256": "331e13daa1283011fbc6b195dd2dcb53a34e2b242ceb8ce68b48da8d558ea710"
+    },
+    {
+      "document_key": "harbor-review",
+      "path": "harbor-review.md",
+      "format": "markdown",
+      "sha256": "8d7668c71edcb96f5cf9ef06b100e1dc220abd3480bb822256cd3bca8db5a4ea"
+    }
+  ],
+  "cases": [
+    {
+      "id": "hard-long-01",
+      "document_key": "long-handbook",
+      "section": "orbit-program",
+      "evidence": [
+        {"quote": "岚桥实验室的星轨计划于2017年启动。"},
+        {"section": "orbit-review", "quote": "岚桥实验室的星轨计划于2020年完成验收。"}
+      ]
+    },
+    {
+      "id": "hard-long-02",
+      "document_key": "long-handbook",
+      "section": "balance-system",
+      "evidence": [
+        {"quote": "岚桥实验室的天秤系统于2019年建成。"},
+        {"section": "balance-review", "quote": "岚桥实验室的天秤系统于2022年通过复审。"}
+      ]
+    },
+    {
+      "id": "hard-long-03",
+      "document_key": "long-handbook",
+      "section": "lighthouse-dataset",
+      "evidence": [
+        {"quote": "岚桥实验室的灯塔数据集于2018年发布。"},
+        {"section": "dataset-governance", "quote": "灯塔数据集的维护周期是每季度一次。"}
+      ]
+    },
+    {
+      "id": "hard-long-04",
+      "document_key": "long-handbook",
+      "section": "cloud-sail-platform",
+      "evidence": [
+        {"quote": "岚桥实验室的云帆平台于2023年完成迁移。"},
+        {"quote": "云帆平台迁移后使用合成对象存储。"}
+      ]
+    },
+    {
+      "id": "hard-long-05",
+      "document_key": "long-handbook",
+      "section": "east-branch",
+      "evidence": [
+        {"quote": "岚桥实验室东区成立于2019年。"},
+        {"section": "east-orbit-program", "quote": "岚桥实验室东区的星轨计划于2019年启动。"}
+      ]
+    },
+    {
+      "id": "hard-long-06",
+      "document_key": "long-handbook",
+      "section": "east-balance-system",
+      "evidence": [
+        {"quote": "岚桥实验室东区的天秤系统于2021年建成。"},
+        {"section": "east-balance-review", "quote": "岚桥实验室东区的天秤系统于2023年通过复审。"}
+      ]
+    },
+    {
+      "id": "hard-long-07",
+      "document_key": "parallel-projects",
+      "section": "galaxy-west",
+      "evidence": [
+        {"quote": "星河项目的西部节点于2016年投入使用。"},
+        {"quote": "星河项目的西部节点由青屿研究所维护。"}
+      ]
+    },
+    {
+      "id": "hard-long-08",
+      "document_key": "parallel-projects",
+      "section": "galaxy-east",
+      "evidence": [
+        {"quote": "星河项目的东部节点于2020年投入使用。"},
+        {"quote": "东部节点的年度演练称为“东风”。"}
+      ]
+    },
+    {
+      "id": "hard-paraphrase-01",
+      "document_key": "long-handbook",
+      "section": "orbit-program",
+      "evidence": [{"quote": "星轨计划的项目负责人是周遥。"}]
+    },
+    {
+      "id": "hard-paraphrase-02",
+      "document_key": "long-handbook",
+      "section": "orbit-program",
+      "evidence": [{"quote": "星轨计划的第一阶段代号为“晨星”。"}]
+    },
+    {
+      "id": "hard-paraphrase-03",
+      "document_key": "long-handbook",
+      "section": "balance-system",
+      "evidence": [{"quote": "天秤系统采用合成双通道架构。"}]
+    },
+    {
+      "id": "hard-paraphrase-04",
+      "document_key": "long-handbook",
+      "section": "balance-system",
+      "evidence": [{"quote": "天秤系统的值班团队称为“衡器组”。"}]
+    },
+    {
+      "id": "hard-paraphrase-05",
+      "document_key": "long-handbook",
+      "section": "lighthouse-dataset",
+      "evidence": [{"quote": "灯塔数据集包含1200条合成记录。"}]
+    },
+    {
+      "id": "hard-paraphrase-06",
+      "document_key": "long-handbook",
+      "section": "cloud-sail-platform",
+      "evidence": [{"quote": "云帆平台迁移后使用合成对象存储。"}]
+    },
+    {
+      "id": "hard-paraphrase-07",
+      "document_key": "long-handbook",
+      "section": "orbit-review",
+      "evidence": [{"quote": "星轨计划验收后转入维护阶段。"}]
+    },
+    {
+      "id": "hard-paraphrase-08",
+      "document_key": "long-handbook",
+      "section": "lab-overview",
+      "evidence": [{"quote": "岚桥实验室专注于合成知识管理与检索评测。"}]
+    },
+    {
+      "id": "hard-year-01",
+      "document_key": "long-handbook",
+      "section": "orbit-program",
+      "evidence": [{"quote": "岚桥实验室的星轨计划于2017年启动。"}]
+    },
+    {
+      "id": "hard-year-02",
+      "document_key": "long-handbook",
+      "section": "east-orbit-program",
+      "evidence": [{"quote": "岚桥实验室东区的星轨计划于2019年启动。"}]
+    },
+    {
+      "id": "hard-year-03",
+      "document_key": "long-handbook",
+      "section": "balance-review",
+      "evidence": [{"quote": "岚桥实验室的天秤系统于2022年通过复审。"}]
+    },
+    {
+      "id": "hard-year-04",
+      "document_key": "long-handbook",
+      "section": "east-balance-review",
+      "evidence": [{"quote": "岚桥实验室东区的天秤系统于2023年通过复审。"}]
+    },
+    {
+      "id": "hard-year-05",
+      "document_key": "long-handbook",
+      "section": "lighthouse-dataset",
+      "evidence": [{"quote": "岚桥实验室的灯塔数据集于2018年发布。"}]
+    },
+    {
+      "id": "hard-year-06",
+      "document_key": "long-handbook",
+      "section": "east-lighthouse-dataset",
+      "evidence": [{"quote": "岚桥实验室东区的灯塔数据集于2021年发布。"}]
+    },
+    {
+      "id": "hard-year-07",
+      "document_key": "long-handbook",
+      "section": "cloud-sail-platform",
+      "evidence": [{"quote": "岚桥实验室的云帆平台于2023年完成迁移。"}]
+    },
+    {
+      "id": "hard-year-08",
+      "document_key": "long-handbook",
+      "section": "east-cloud-sail-platform",
+      "evidence": [{"quote": "岚桥实验室东区的云帆平台于2025年完成迁移。"}]
+    },
+    {
+      "id": "hard-multi-01",
+      "document_key": "support-log",
+      "section": "responsibility",
+      "evidence": [{"quote": "周遥于2018年加入岚桥实验室。"}]
+    },
+    {
+      "id": "hard-multi-02",
+      "document_key": "support-log",
+      "section": "northstar",
+      "evidence": [{"quote": "北辰联合研究院成立于2012年。"}]
+    },
+    {
+      "id": "hard-multi-03",
+      "document_key": "support-log",
+      "section": "northstar",
+      "evidence": [{"quote": "林岚于2015年加入北辰联合研究院。"}]
+    },
+    {
+      "id": "hard-multi-04",
+      "document_key": "support-log",
+      "section": "cloudstudio",
+      "evidence": [{"quote": "云帆工作室的灯塔数据集包含800条合成记录。"}]
+    },
+    {
+      "id": "hard-multi-05",
+      "document_key": "support-log",
+      "section": "qingyu",
+      "evidence": [{"quote": "青屿研究所的星桥系统于2022年上线。"}]
+    },
+    {
+      "id": "hard-multi-06",
+      "document_key": "support-log",
+      "section": "cloudstudio",
+      "evidence": [{"quote": "云帆工作室成立于2018年。"}]
+    },
+    {
+      "id": "hard-distractor-01",
+      "document_key": "parallel-projects",
+      "section": "qingyu-north",
+      "evidence": [{"quote": "青屿研究所北站的星桥系统于2023年上线。"}]
+    },
+    {
+      "id": "hard-distractor-02",
+      "document_key": "parallel-projects",
+      "section": "cloudstudio-old",
+      "evidence": [{"quote": "云帆工作室旧站的灯塔数据集于2017年发布。"}]
+    },
+    {
+      "id": "hard-distractor-03",
+      "document_key": "parallel-projects",
+      "section": "northstar-east",
+      "evidence": [{"quote": "北辰联合研究院东区的天秤系统于2021年建成。"}]
+    },
+    {
+      "id": "hard-distractor-04",
+      "document_key": "long-handbook",
+      "section": "east-orbit-program",
+      "evidence": [{"quote": "岚桥实验室东区的星轨计划于2019年启动。"}]
+    },
+    {
+      "id": "hard-noanswer-01",
+      "document_key": "support-log",
+      "section": "no-source"
+    },
+    {
+      "id": "hard-noanswer-02",
+      "document_key": "support-log",
+      "section": "no-source"
+    },
+    {
+      "id": "hard-noanswer-03",
+      "document_key": "support-log",
+      "section": "no-source"
+    },
+    {
+      "id": "hard-noanswer-04",
+      "document_key": "support-log",
+      "section": "no-source"
+    },
+    {
+      "id": "hard-cross-chunk-01",
+      "document_key": "harbor-operations",
+      "section": "commissioning",
+      "evidence": [
+        {
+          "quote": "潮镜巡检于2021年3月8日完成立项登记。"
+        },
+        {
+          "section": "operational-acceptance",
+          "quote": "潮镜巡检于2023年10月19日完成首次全线验收。"
+        }
+      ]
+    },
+    {
+      "id": "hard-cross-chunk-02",
+      "document_key": "harbor-operations",
+      "section": "commissioning",
+      "evidence": [
+        {
+          "quote": "织汛浮标首批布设了14枚浮标。"
+        },
+        {
+          "section": "operational-acceptance",
+          "quote": "织汛浮标升级验收后每37分钟自检一次。"
+        }
+      ]
+    },
+    {
+      "id": "hard-cross-chunk-03",
+      "document_key": "harbor-operations",
+      "section": "commissioning",
+      "evidence": [
+        {
+          "quote": "青螺泵站改造前的设计负责人是唐穗。"
+        },
+        {
+          "section": "operational-acceptance",
+          "quote": "青螺泵站移交后由回流二班值守。"
+        }
+      ]
+    },
+    {
+      "id": "hard-cross-chunk-04",
+      "document_key": "harbor-operations",
+      "section": "commissioning",
+      "evidence": [
+        {
+          "quote": "晚汀航标的启用批次编号为WT-074。"
+        },
+        {
+          "section": "operational-acceptance",
+          "quote": "晚汀航标归档时登记的终验级别是琥珀三级。"
+        }
+      ]
+    },
+    {
+      "id": "hard-cross-chunk-05",
+      "document_key": "harbor-operations",
+      "section": "project-register",
+      "evidence": [
+        {
+          "quote": "雾签调度上线时登记了23个席位。"
+        },
+        {
+          "document_key": "harbor-review",
+          "section": "desk-review",
+          "quote": "雾签调度季末核验通过的最终席位数是31个。"
+        }
+      ]
+    },
+    {
+      "id": "hard-cross-chunk-06",
+      "document_key": "harbor-operations",
+      "section": "project-register",
+      "evidence": [
+        {
+          "quote": "听礁回声的制样负责人是闻葵，送审代号为TJ-460。"
+        },
+        {
+          "document_key": "harbor-review",
+          "section": "blind-review",
+          "quote": "盲测档案TJ-460由顾泠负责复核。"
+        }
+      ]
+    },
+    {
+      "id": "hard-cross-chunk-07",
+      "document_key": "harbor-operations",
+      "section": "project-register",
+      "evidence": [
+        {
+          "quote": "苔脊航线试运行期间每周开放2天。"
+        },
+        {
+          "document_key": "harbor-review",
+          "section": "route-review",
+          "quote": "苔脊航线复审后获准每周开放5天。"
+        }
+      ]
+    },
+    {
+      "id": "hard-cross-chunk-08",
+      "document_key": "harbor-operations",
+      "section": "project-register",
+      "evidence": [
+        {
+          "quote": "折帆影像的原始母带使用琉璃磁带，交付编号为ZF-285。"
+        },
+        {
+          "document_key": "harbor-review",
+          "section": "media-review",
+          "quote": "交付登记ZF-285通过抽检，批准使用ZPX-17容器封装。"
+        }
+      ]
+    }
+  ]
+}

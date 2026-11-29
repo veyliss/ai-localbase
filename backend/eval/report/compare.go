@@ -61,6 +61,14 @@ func Compare(baseline, candidate *Report) ReportComparison {
 		metric("retrieval_latency_p95_ms", baseline.Metrics.RetrievalLatencyP95Ms, candidate.Metrics.RetrievalLatencyP95Ms, false),
 		metric("generation_latency_p95_ms", baseline.Metrics.GenerationLatencyP95Ms, candidate.Metrics.GenerationLatencyP95Ms, false),
 	}
+	if baseline.Metrics.SpanAnnotatedCases > 0 && candidate.Metrics.SpanAnnotatedCases > 0 {
+		comparison.Metrics = append(comparison.Metrics,
+			metric("span_hit_rate", baseline.Metrics.SpanHitRate, candidate.Metrics.SpanHitRate, true),
+			metric("span_mrr", baseline.Metrics.SpanMRR, candidate.Metrics.SpanMRR, true),
+			metric("evidence_recall", baseline.Metrics.EvidenceRecall, candidate.Metrics.EvidenceRecall, true),
+			metric("complete_evidence_rate", baseline.Metrics.CompleteEvidenceRate, candidate.Metrics.CompleteEvidenceRate, true),
+		)
+	}
 
 	baseCases := make(map[string]CaseReport, len(baseline.Cases))
 	for _, item := range baseline.Cases {

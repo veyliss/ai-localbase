@@ -1,0 +1,556 @@
+[
+  {
+    "id": "hard-long-01",
+    "question": "岚桥实验室的星轨计划从启动到验收经历了哪些年份？",
+    "answer": "2017年启动，2020年完成验收。",
+    "answer_snippets": ["2017年启动", "2020年完成验收"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "hard",
+    "notes": "long_cross_section；跨两个章节组合时间事实",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-long-02",
+    "question": "岚桥实验室的天秤系统从建成到复审经历了哪些年份？",
+    "answer": "2019年建成，2022年通过复审。",
+    "answer_snippets": ["2019年建成", "2022年通过复审"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "hard",
+    "notes": "long_cross_section；跨两个章节组合时间事实",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-long-03",
+    "question": "岚桥实验室的灯塔数据集哪一年发布，多久维护一次？",
+    "answer": "2018年发布，每季度维护一次。",
+    "answer_snippets": ["2018年发布", "每季度一次"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "hard",
+    "notes": "long_cross_section；跨发布与治理章节",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-long-04",
+    "question": "岚桥实验室的云帆平台哪年迁移，迁移后用什么存储？",
+    "answer": "2023年完成迁移，使用合成对象存储。",
+    "answer_snippets": ["2023年完成迁移", "合成对象存储"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "hard",
+    "notes": "long_cross_section；组合迁移时间与迁移后的存储方案",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-long-05",
+    "question": "岚桥实验室东区成立和星轨计划启动分别在哪一年？",
+    "answer": "东区于2019年成立，星轨计划于2019年启动。",
+    "answer_snippets": ["东区成立于2019年", "星轨计划于2019年启动"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "hard",
+    "notes": "long_cross_section；长文档中的东区事实",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-long-06",
+    "question": "岚桥实验室东区的天秤系统哪年建成、哪年复审？",
+    "answer": "2021年建成，2023年通过复审。",
+    "answer_snippets": ["2021年建成", "2023年通过复审"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "hard",
+    "notes": "long_cross_section；长文档中的东区事实",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-long-07",
+    "question": "星河项目西部节点哪年投入使用，由谁维护？",
+    "answer": "2016年投入使用，由青屿研究所维护。",
+    "answer_snippets": ["2016年投入使用", "青屿研究所维护"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "hard",
+    "notes": "long_cross_section；平行项目文档",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-long-08",
+    "question": "星河项目东部节点哪年投入使用，年度演练叫什么？",
+    "answer": "2020年投入使用，年度演练称为“东风”。",
+    "answer_snippets": ["2020年投入使用", "“东风”"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "hard",
+    "notes": "long_cross_section；平行项目文档",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-paraphrase-01",
+    "question": "岚桥实验室主区的星轨计划由谁牵头？",
+    "answer": "周遥",
+    "answer_snippets": ["周遥"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "medium",
+    "notes": "paraphrase；负责人的同义问法",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-paraphrase-02",
+    "question": "“晨星”指的是什么？",
+    "answer": "星轨计划的第一阶段",
+    "answer_snippets": ["星轨计划的第一阶段"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "medium",
+    "notes": "paraphrase；代号指代",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-paraphrase-03",
+    "question": "岚桥实验室主区的天秤系统采用哪种架构？",
+    "answer": "合成双通道架构",
+    "answer_snippets": ["合成双通道架构"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "medium",
+    "notes": "paraphrase；架构描述",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-paraphrase-04",
+    "question": "“衡器组”负责哪个系统？",
+    "answer": "天秤系统",
+    "answer_snippets": ["天秤系统"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "medium",
+    "notes": "paraphrase；团队指代",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-paraphrase-05",
+    "question": "岚桥实验室主区的灯塔数据集规模有多大？",
+    "answer": "1200条合成记录",
+    "answer_snippets": ["1200条合成记录"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "medium",
+    "notes": "paraphrase；规模同义问法",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-paraphrase-06",
+    "question": "岚桥实验室主区的云帆平台迁移后采用什么存储？",
+    "answer": "合成对象存储",
+    "answer_snippets": ["合成对象存储"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "medium",
+    "notes": "paraphrase；存储类型",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-paraphrase-07",
+    "question": "岚桥实验室主区的星轨计划验收后处于什么阶段？",
+    "answer": "维护阶段",
+    "answer_snippets": ["维护阶段"],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "medium",
+    "notes": "paraphrase；后续阶段",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-paraphrase-08",
+    "question": "岚桥实验室把研究重点放在哪两类工作上？",
+    "answer": "合成知识管理与检索评测",
+    "answer_snippets": ["合成知识管理与检索评测"],
+    "source_documents": [],
+    "answer_type": "abstractive",
+    "difficulty": "medium",
+    "notes": "paraphrase；研究方向概括",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-year-01",
+    "question": "岚桥实验室的星轨计划于哪一年启动？",
+    "answer": "2017年",
+    "answer_snippets": ["2017年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "year_pair；主区与东区仅年份不同",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-year-02",
+    "question": "岚桥实验室东区的星轨计划于哪一年启动？",
+    "answer": "2019年",
+    "answer_snippets": ["2019年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "year_pair；主区与东区仅年份不同",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-year-03",
+    "question": "岚桥实验室的天秤系统于哪一年通过复审？",
+    "answer": "2022年",
+    "answer_snippets": ["2022年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "year_pair；主区与东区仅年份不同",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-year-04",
+    "question": "岚桥实验室东区的天秤系统于哪一年通过复审？",
+    "answer": "2023年",
+    "answer_snippets": ["2023年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "year_pair；主区与东区仅年份不同",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-year-05",
+    "question": "岚桥实验室的灯塔数据集于哪一年发布？",
+    "answer": "2018年",
+    "answer_snippets": ["2018年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "year_pair；主区与东区仅年份不同",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-year-06",
+    "question": "岚桥实验室东区的灯塔数据集于哪一年发布？",
+    "answer": "2021年",
+    "answer_snippets": ["2021年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "year_pair；主区与东区仅年份不同",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-year-07",
+    "question": "岚桥实验室的云帆平台于哪一年完成迁移？",
+    "answer": "2023年",
+    "answer_snippets": ["2023年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "year_pair；主区与东区仅年份不同",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-year-08",
+    "question": "岚桥实验室东区的云帆平台于哪一年完成迁移？",
+    "answer": "2025年",
+    "answer_snippets": ["2025年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "year_pair；主区与东区仅年份不同",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-multi-01",
+    "question": "这位负责人哪一年加入？",
+    "answer": "2018年",
+    "answer_snippets": ["2018年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "multi_turn；负责人指代",
+    "history": [
+      {"role": "user", "content": "岚桥实验室的星轨计划由谁负责？"},
+      {"role": "assistant", "content": "由周遥负责。"}
+    ],
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-multi-02",
+    "question": "它的成立年份是什么？",
+    "answer": "2012年",
+    "answer_snippets": ["2012年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "multi_turn；机构指代",
+    "history": [
+      {"role": "user", "content": "介绍一下北辰联合研究院。"},
+      {"role": "assistant", "content": "北辰联合研究院是一家合成研究机构。"}
+    ],
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-multi-03",
+    "question": "这位负责人哪一年加入？",
+    "answer": "2015年",
+    "answer_snippets": ["2015年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "multi_turn；负责人指代",
+    "history": [
+      {"role": "user", "content": "北辰联合研究院的行政负责人是谁？"},
+      {"role": "assistant", "content": "行政负责人是林岚。"}
+    ],
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-multi-04",
+    "question": "该数据集包含多少条记录？",
+    "answer": "800条合成记录",
+    "answer_snippets": ["800条合成记录"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "multi_turn；数据集指代",
+    "history": [
+      {"role": "user", "content": "云帆工作室的灯塔数据集于哪一年发布？"},
+      {"role": "assistant", "content": "于2020年发布。"}
+    ],
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-multi-05",
+    "question": "这个系统哪一年上线？",
+    "answer": "2022年",
+    "answer_snippets": ["2022年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "multi_turn；系统指代",
+    "history": [
+      {"role": "user", "content": "青屿研究所的星桥系统采用什么数据库？"},
+      {"role": "assistant", "content": "采用合成图数据库。"}
+    ],
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-multi-06",
+    "question": "它的成立年份是什么？",
+    "answer": "2018年",
+    "answer_snippets": ["2018年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "multi_turn；机构指代",
+    "history": [
+      {"role": "user", "content": "介绍一下云帆工作室。"},
+      {"role": "assistant", "content": "云帆工作室是一家合成机构。"}
+    ],
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-distractor-01",
+    "question": "青屿研究所北站的星桥系统哪一年上线？",
+    "answer": "2023年",
+    "answer_snippets": ["2023年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "distractor；名称相近的站点",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-distractor-02",
+    "question": "云帆工作室旧站的灯塔数据集哪一年发布？",
+    "answer": "2017年",
+    "answer_snippets": ["2017年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "distractor；名称相近的站点",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-distractor-03",
+    "question": "北辰联合研究院东区的天秤系统哪一年建成？",
+    "answer": "2021年",
+    "answer_snippets": ["2021年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "distractor；名称相近的机构",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-distractor-04",
+    "question": "东区星轨计划的启动年份是什么？",
+    "answer": "2019年",
+    "answer_snippets": ["2019年"],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "distractor；主区与东区消歧",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-noanswer-01",
+    "question": "岚桥实验室的星轨计划预算金额是多少？",
+    "answer": "无法确认，现有资料没有提供该信息。",
+    "answer_snippets": [],
+    "source_documents": [],
+    "answer_type": "no_answer",
+    "difficulty": "medium",
+    "notes": "no_answer；预算未提供",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-noanswer-02",
+    "question": "北辰联合研究院的行政负责人联系方式是什么？",
+    "answer": "无法确认，现有资料没有提供该信息。",
+    "answer_snippets": [],
+    "source_documents": [],
+    "answer_type": "no_answer",
+    "difficulty": "medium",
+    "notes": "no_answer；联系方式未提供",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-noanswer-03",
+    "question": "云帆工作室的海外分支机构数量是多少？",
+    "answer": "无法确认，现有资料没有提供该信息。",
+    "answer_snippets": [],
+    "source_documents": [],
+    "answer_type": "no_answer",
+    "difficulty": "medium",
+    "notes": "no_answer；海外分支机构未提供",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-noanswer-04",
+    "question": "青屿研究所的星桥系统能耗指标是多少？",
+    "answer": "无法确认，现有资料没有提供该信息。",
+    "answer_snippets": [],
+    "source_documents": [],
+    "answer_type": "no_answer",
+    "difficulty": "medium",
+    "notes": "no_answer；能耗指标未提供",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-cross-chunk-01",
+    "question": "潮镜巡检的立项登记和首次全线验收分别是哪一天？",
+    "answer": "潮镜巡检于2021年3月8日完成立项登记，于2023年10月19日完成首次全线验收。",
+    "answer_snippets": [
+      "2021年3月8日",
+      "2023年10月19日"
+    ],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "cross_chunk_same_doc；同一文档的开办和验收记录合并为时间线",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-cross-chunk-02",
+    "question": "织汛浮标首批布设了多少枚，升级验收后多久自检一次？",
+    "answer": "织汛浮标首批布设了14枚，升级验收后每37分钟自检一次。",
+    "answer_snippets": [
+      "14枚",
+      "37分钟"
+    ],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "cross_chunk_same_doc；同一文档的首批布设量和升级后的维护周期",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-cross-chunk-03",
+    "question": "青螺泵站在改造前由谁负责设计，移交后由哪个班组值守？",
+    "answer": "青螺泵站改造前的设计负责人是唐穗，移交后由回流二班值守。",
+    "answer_snippets": [
+      "唐穗",
+      "回流二班"
+    ],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "hard",
+    "notes": "cross_chunk_same_doc；同一文档的改造前设计和移交后运维角色",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-cross-chunk-04",
+    "question": "晚汀航标的启用批次编号是什么，归档时登记的终验级别是什么？",
+    "answer": "晚汀航标的启用批次编号是WT-074，归档终验级别为琥珀三级。",
+    "answer_snippets": [
+      "WT-074",
+      "琥珀三级"
+    ],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "hard",
+    "notes": "cross_chunk_same_doc；同一文档的启用批次和归档终验级别",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-cross-chunk-05",
+    "question": "雾签调度上线登记的席位数和季末核验的最终席位数各是多少？",
+    "answer": "雾签调度上线登记了23个席位，季末核验通过的最终席位数是31个。",
+    "answer_snippets": [
+      "23个",
+      "31个"
+    ],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "cross_chunk_cross_doc；对照两个文档的上线登记与季末核验",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-cross-chunk-06",
+    "question": "听礁回声的制样负责人和盲测复核人分别是谁？",
+    "answer": "听礁回声的制样负责人是闻葵，盲测复核人是顾泠。",
+    "answer_snippets": [
+      "闻葵",
+      "顾泠"
+    ],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "hard",
+    "notes": "cross_chunk_cross_doc；通过送审代号串联项目制样登记与另一文档的盲测复核档案",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-cross-chunk-07",
+    "question": "苔脊航线试运行期间和复审获批后分别每周开放几天？",
+    "answer": "苔脊航线试运行期间每周开放2天，复审后获准每周开放5天。",
+    "answer_snippets": [
+      "每周开放2天",
+      "每周开放5天"
+    ],
+    "source_documents": [],
+    "answer_type": "numeric",
+    "difficulty": "hard",
+    "notes": "cross_chunk_cross_doc；对照两个文档的试运行和复审排期",
+    "review_status": "approved"
+  },
+  {
+    "id": "hard-cross-chunk-08",
+    "question": "折帆影像的原始母带用什么介质保存，交付通过抽检后用哪种容器格式封装？",
+    "answer": "折帆影像的原始母带使用琉璃磁带，交付封装使用ZPX-17容器。",
+    "answer_snippets": [
+      "琉璃磁带",
+      "ZPX-17容器"
+    ],
+    "source_documents": [],
+    "answer_type": "extractive",
+    "difficulty": "hard",
+    "notes": "cross_chunk_cross_doc；通过交付编号串联原始母带登记与另一文档的抽检封装结果",
+    "review_status": "approved"
+  }
+]

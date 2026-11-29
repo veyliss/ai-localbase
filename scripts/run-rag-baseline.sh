@@ -47,21 +47,10 @@ if [[ -n "${EVAL_CHAT_BASE_URL:-}" ]]; then
 fi
 
 fixture_manifest=${EVAL_FIXTURE_MANIFEST:-}
-if [[ -z "$fixture_manifest" && -f "$repo_root/backend/eval/fixtures/public-v1/manifest.json" ]]; then
-  fixture_manifest="$repo_root/backend/eval/fixtures/public-v1/manifest.json"
-fi
-if [[ -n "$fixture_manifest" && "$fixture_manifest" != /* ]]; then
-  if [[ -f "$repo_root/$fixture_manifest" ]]; then
-    fixture_manifest="$repo_root/$fixture_manifest"
-  elif [[ -f "$repo_root/backend/$fixture_manifest" ]]; then
-    fixture_manifest="$repo_root/backend/$fixture_manifest"
-  fi
-fi
-if [[ -n "$fixture_manifest" && ! -f "$fixture_manifest" ]]; then
-  printf 'fixture manifest 不存在: %s\n' "$fixture_manifest" >&2
-  exit 1
-fi
 if [[ -n "$fixture_manifest" ]]; then
+  if [[ "$fixture_manifest" != /* && -f "$repo_root/$fixture_manifest" ]]; then
+    fixture_manifest="$repo_root/$fixture_manifest"
+  fi
   common_args+=(-eval-fixture-manifest "$fixture_manifest")
 fi
 
@@ -70,19 +59,19 @@ run_strategy() {
   local search_mode=$2
   local rerank_strategy=$3
   local query_rewrite=$4
-  local extra_args=()
+  local strategy_args=(
+    -run-label "$label"
+    -retrieval-search-mode "$search_mode"
+    -retrieval-rerank-strategy "$rerank_strategy"
+    -retrieval-query-rewrite "$query_rewrite"
+  )
 
   if [[ "$query_rewrite" == "true" ]]; then
-    extra_args=(-retrieval-query-rewrite-max-variants 3)
+    strategy_args+=(-retrieval-query-rewrite-max-variants 3)
   fi
 
   printf '\n运行策略: %s\n' "$label"
-  go run ./eval/cmd/ "${common_args[@]}" \
-    -run-label "$label" \
-    -retrieval-search-mode "$search_mode" \
-    -retrieval-rerank-strategy "$rerank_strategy" \
-    -retrieval-query-rewrite "$query_rewrite" \
-    "${extra_args[@]}"
+  go run ./eval/cmd/ "${common_args[@]}" "${strategy_args[@]}"
 }
 
 printf '本地 baseline 仅读取已启动服务和本地数据集，不上传、不修改源数据。\n'

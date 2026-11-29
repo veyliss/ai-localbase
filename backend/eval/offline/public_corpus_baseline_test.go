@@ -224,7 +224,7 @@ func markdownAnchor(line string) (string, bool) {
 }
 
 func newPublicCorpusRetriever(chunks []publicBaselineChunk) RetrievalFunc {
-	return func(ctx context.Context, question string) ([]RetrievedChunkInfo, time.Duration, error) {
+	return func(ctx context.Context, query Query) ([]RetrievedChunkInfo, time.Duration, error) {
 		startedAt := time.Now()
 		type scoredChunk struct {
 			chunk publicBaselineChunk
@@ -232,7 +232,7 @@ func newPublicCorpusRetriever(chunks []publicBaselineChunk) RetrievalFunc {
 		}
 		scored := make([]scoredChunk, 0, len(chunks))
 		for _, chunk := range chunks {
-			score := publicCorpusQuestionScore(question, chunk.Text)
+			score := publicCorpusQuestionScore(query.Question, chunk.Text)
 			if score <= 0 {
 				continue
 			}
@@ -262,7 +262,7 @@ func newPublicCorpusRetriever(chunks []publicBaselineChunk) RetrievalFunc {
 	}
 }
 
-func publicEvidenceSummary(ctx context.Context, question string, chunks []RetrievedChunkInfo) (string, time.Duration, error) {
+func publicEvidenceSummary(ctx context.Context, _ Query, chunks []RetrievedChunkInfo) (string, time.Duration, error) {
 	startedAt := time.Now()
 	if len(chunks) == 0 || chunks[0].Score <= 0 {
 		return "现有公开资料无法确认。", time.Since(startedAt), nil

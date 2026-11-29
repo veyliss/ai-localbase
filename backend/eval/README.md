@@ -10,7 +10,7 @@
 - **报告输出**：生成 JSON 和 Markdown 格式报告
 - **CLI 入口**：命令行运行评估流程
 
-> 真实评测数据、评估结果和本地上传文件只允许在本机使用。`backend/eval/results/`、`backend/data/` 以及 `backend/eval/data/` 中除公开样本外的文件均已加入 Git 忽略规则，禁止提交、推送或上传。当前允许公开提交的回归样本是 `backend/eval/data/ground_truth_v1.small.json`，目前包含 51 条审核通过样本；其中只包含公开合成事实和经过整理的官方技术文档短事实，不包含真实用户数据。
+> 真实评测数据、评估结果和本地上传文件只允许在本机使用。`backend/eval/results/`、`backend/data/` 以及 `backend/eval/data/` 中除公开样本外的文件均已加入 Git 忽略规则，禁止提交、推送或上传。公开数据集包括 51 条回归样本 `ground_truth_v1.small.json` 和 46 条合成困难样本 `ground_truth_hard_v1.json`。
 
 ---
 
@@ -27,15 +27,19 @@ backend/eval/
 ├── cmd/
 │   └── eval_main.go    # CLI 入口
 ├── data/
-│   └── ground_truth_v1.small.json  # 公开回归数据集
+│   ├── ground_truth_v1.small.json  # 公开回归数据集
+│   └── ground_truth_hard_v1.json   # 合成困难评测集
 ├── fixtures/
-│   └── public-v1/       # 公开、可重复上传的测试夹具
+│   ├── public-v1/       # 公开回归夹具
+│   └── hard-v1/         # 合成困难评测夹具
 └── README.md
 ```
 
 ### 公开 fixture
 
 `eval/fixtures/public-v1/` 提供与公开评测集配套的短 Markdown/CSV 夹具和 manifest，覆盖 Qdrant、Hugging Face Transformers、scikit-learn、PyTorch 与 TensorFlow 的公开技术事实。夹具内容为脱敏合成事实，不含网页缓存、用户文件或知识库快照，并已随 `manifest.json` 一起纳入 Git 跟踪，因此干净 checkout 也能完整校验。`public_dataset_test.go` 会校验样本、答案片段、来源映射、文件 SHA-256 与 Markdown 锚点是否一致；仅当本机确实缺失夹具时才跳过该项校验，公开 JSON 数据集的校验始终执行。
+
+`eval/fixtures/hard-v1/` 提供合成 Markdown 文档和配套 manifest，涵盖长文档、跨章节事实、同义改写、多轮指代、干扰项、无答案以及跨片段取证场景。真实评测会把 manifest 中的证据映射到当前知识库的文档 ID 和字符区间。
 
 ### 确定性公开语料基线
 
@@ -80,7 +84,9 @@ backend/eval/
 | `answer` | string | 是 | 参考答案 |
 | `answer_snippets` | []string | 否 | 答案关键片段（用于命中匹配） |
 | `source_documents` | []SourceDocument | 否 | 期望检索到的文档来源 |
-| `answer_type` | string | 否 | 答案类型：extractive/abstractive/yesno/numeric |
+| `history` | []ConversationTurn | 否 | 多轮用例中当前问题之前的用户及助手消息 |
+| `evidence_spans` | []EvidenceSpan | 否 | 证据在提取文本中的字符区间，可由 manifest 解析并映射 |
+| `answer_type` | string | 否 | 答案类型：extractive/abstractive/yesno/numeric/no_answer |
 | `difficulty` | string | 否 | 难度：easy/medium/hard |
 | `review_status` | string | 否 | 审核状态：pending/approved |
 | `disabled` | bool | 否 | 是否暂不参与评估 |
@@ -94,11 +100,13 @@ backend/eval/
 | **Answerable Cases** | 可回答样本数；Hit Rate、MRR 和证据命中率的统计基数 |
 | **No-answer Cases** | 明确标注为 `no_answer`/`unanswerable`/`unknown` 的无答案样本数 |
 | **No-answer Accuracy** | 无答案样本正确进入拒答或低置信路径的比例 |
-| **Hit Rate** | 命中率，检索结果中包含正确答案片段的用例比例 |
+| **Hit Rate** | 按用例的证据区间、来源或答案片段标注判定的命中率 |
 | **Document Hit Rate** | 命中文档的用例比例；仅代表范围命中，不代表证据准确 |
 | **Chunk Hit Rate** | 命中标准答案指定 Chunk 的用例比例 |
 | **Answer Snippet Hit Rate（召回层）** | 检索片段包含答案片段的用例比例，不代表生成答案正确 |
 | **Direct Evidence Hit Rate（召回层）** | 命中指定 Chunk 或答案片段的用例比例，不代表生成答案正确 |
+| **Span Hit Rate** | 标注了证据区间的用例中，至少一个区间达到命中条件的比例 |
+| **Evidence Recall / Complete Evidence Rate** | 各用例证据字符覆盖比例的均值，以及全部标注区间均完整覆盖的用例比例 |
 | **Faithfulness（陈述级）** | 生成答案中能在检索片段中找到支撑的陈述比例；使用确定性词法基线，不调用额外模型 |
 | **Hallucination Rate（答案级）** | 包含至少一条未被检索证据支撑陈述的答案比例；只在有可评估陈述的答案中统计 |
 | **Unsupported Claim Rate（陈述级）** | 未被检索证据支撑的陈述占全部可评估陈述的比例，因此可能与答案级指标不同 |
@@ -107,10 +115,10 @@ backend/eval/
 | **Generation Latency P50/P95** | LLM 生成时延的第 50/95 百分位数 |
 
 命中判断逻辑（`IsHit`）：
-1. `source_documents` 提供 `chunk_id` 时，必须同时匹配知识库（若结果带有）、文档和 Chunk，避免同一文档中的无关片段被误判为命中。
-2. `source_documents` 只有文档信息、没有 `chunk_id` 时，退回文档级匹配，兼容历史评估集。
-3. 没有 `source_documents` 时，使用 `answer_snippets` 做文本包含匹配。
-4. 没有 `source_documents` 时，`answer_snippets` 使用归一化文本和二元片段覆盖率判断，`EvaluatorConfig.HitThreshold` 会实际参与命中计算；完整包含仍视为精确命中。
+1. 有 `evidence_spans` 时，一个检索片段覆盖任一标注证据区间的至少一半，即判定主命中。证据覆盖率和完整证据率统计所有返回片段合并后的覆盖情况。
+2. `source_documents` 提供 `chunk_id` 时，必须同时匹配知识库（若结果带有）、文档和 Chunk，避免同一文档中的无关片段被误判为命中。
+3. `source_documents` 只有文档信息、没有 `chunk_id` 时，使用文档级匹配。
+4. 没有来源标注时，用归一化的 `answer_snippets` 做文本包含匹配或按 `EvaluatorConfig.HitThreshold` 判断二元片段覆盖率。
 
 Faithfulness 检测会按句号、问号、感叹号和分号拆分答案，跳过明确的“无法确认/信息不足”拒答句；数字和 ASCII 标识必须在证据中保持一致，避免把“1898 年”与“1900 年”误判为同一事实。该指标是低成本回归信号，不能替代人工审核或模型辅助评审。
 
@@ -286,12 +294,32 @@ go run ./eval/cmd/recommend_strategy \
 EVAL_EMBEDDING_BASE_URL=http://localhost:11434 \
 EVAL_CHAT_BASE_URL=http://localhost:11434 \
 ./scripts/run-rag-baseline.sh \
-  eval/data/ground_truth_v1.small.json \
+  backend/eval/data/ground_truth_v1.small.json \
   kb-xxx \
-  eval/results/local-baseline
+  backend/eval/results/local-baseline
 ```
 
 其中 `EVAL_EMBEDDING_BASE_URL` 用于查询向量化；启用查询改写或真实 LLM 生成时，再设置 `EVAL_CHAT_BASE_URL`。两个变量只覆盖本次评测请求，不会修改 `.env`、app-state、知识库文档或索引。`EVAL_FIXTURE_MANIFEST` 可写项目根目录相对路径、backend 相对路径或绝对路径。脚本仍会默认启用 fixture 预检：如果公开 fixture 与当前知识库内容、索引状态或 Qdrant 点不一致，会在评测开始前停止，避免把连接问题、旧索引和数据缺失误读为模型准确率。
+
+评测 `hard-v1` 时，先把 `eval/fixtures/hard-v1/manifest.json` 中 `documents` 列出的 Markdown 上传到同一个知识库并等待完成索引。然后在 `backend` 目录运行四组策略：
+
+```bash
+EVAL_KB_ID=kb-xxx ./eval/run_strategy_matrix.sh \
+  eval/data/ground_truth_hard_v1.json eval/results/hard-v1
+```
+
+### hard-v1 真实模型评测
+
+在 `backend` 目录用单一检索策略调用已配置的真实聊天模型：
+
+```bash
+go run ./eval/cmd/ -dataset eval/data/ground_truth_hard_v1.json \
+  -output eval/results/hard-v1-llm -mock=false -real-llm=true -eval-kb-id kb-xxx \
+  -retrieval-search-mode hybrid -retrieval-rerank-strategy keyword \
+  -retrieval-query-rewrite false
+```
+
+JSON 报告中，`complete_evidence` 表示返回片段的并集完全覆盖该题的证据区间，`evidence_recall` 表示覆盖比例。核对跨片段题时，使用 `hard-cross-chunk-` 用例的 `llm_answer`，对照数据集中的参考答案逐项核实事实和对应关系。所有要求的事实都准确且无冲突时，记为完全正确。
 
 ### Qdrant 索引迁移
 
@@ -400,14 +428,14 @@ go run ./eval/cmd/ \
 | `-eval-embedding-base-url` | 空 | 覆盖评估请求使用的 Embedding Base URL，适合宿主机与 Docker 地址不一致时使用 |
 | `-eval-chat-base-url` | 空 | 覆盖评估请求使用的 Chat Base URL，适合 Query Rewrite 或真实 LLM 评估 |
 | `-eval-path-map` | 空 | 临时映射 app-state 中的文档路径，例如 Docker dev 中宿主机运行可用 `/app=.` |
-| `-eval-fixture-manifest` | `auto` | 校验 fixture 版本、SHA-256、索引状态、Qdrant 点数量和答案覆盖；`auto` 仅对 public-v1 数据集自动发现，`none` 关闭 |
+| `-eval-fixture-manifest` | `auto` | 校验 fixture 版本、SHA-256、索引状态、Qdrant 点数量和答案覆盖；`auto` 为 public-v1 和 hard-v1 数据集查找配套 manifest，`none` 关闭 |
 | `-eval-allow-missing-sources` | `false` | 允许 `source_documents` 引用当前 app-state 中不存在的知识库或文档；只建议兼容旧数据时使用 |
 | `-eval-allow-fixture-mismatch` | `false` | 允许 fixture 与当前索引不一致并继续运行；只用于诊断，报告结果不可信 |
 | `-eval-concurrency` | `1` | 评估用例并发数；默认串行，真实模式建议从 2 开始逐步验证服务承载能力 |
 
 真实模式会在运行前校验数据集的 `source_documents` 是否仍存在于当前 app-state。启用 fixture manifest 时，还会校验 fixture 文件与当前上传文档的 SHA-256、文档索引状态、Qdrant 点数量以及评测答案是否实际进入索引。任一检查失败时默认直接停止，避免把过期索引或缺失数据误判为检索召回下降；只有诊断历史状态时才使用 `-eval-allow-fixture-mismatch`，此时结果必须视为不可信。
 
-fixture 校验只读取本地公开夹具和已启动服务，不会上传文件、修改用户文档或写入 Git。`eval/fixtures/public-v1/` 已纳入 Git 跟踪，干净 checkout 也能完整校验；其余本地夹具目录与运行结果仍被 `.gitignore` 忽略，只保存在本机。
+fixture 校验只读取本地公开夹具和已启动服务。`eval/fixtures/public-v1/` 和 `eval/fixtures/hard-v1/` 随公开数据集维护，其他本地夹具和运行结果由 `.gitignore` 忽略。允许带预检问题继续运行时，报告会记录诊断原因，策略比较和推荐会拒绝使用该报告。
 
 ### 当前版本 Baseline 策略矩阵
 
@@ -482,9 +510,17 @@ go run ./eval/cmd/ -dataset eval/data/ground_truth_v1.small.json -output eval/re
 `Evaluator` 通过 `RetrievalFunc` 和 `GenerationFunc` 两个函数类型注入依赖，解耦评估逻辑与具体实现：
 
 ```go
-type RetrievalFunc func(ctx context.Context, question string) (chunks []RetrievedChunkInfo, latency time.Duration, err error)
-type GenerationFunc func(ctx context.Context, question string, chunks []RetrievedChunkInfo) (answer string, latency time.Duration, err error)
+type Query struct {
+	CaseID   string
+	Question string
+	History  []ConversationTurn
+}
+
+type RetrievalFunc func(ctx context.Context, query Query) (chunks []RetrievedChunkInfo, latency time.Duration, err error)
+type GenerationFunc func(ctx context.Context, query Query, chunks []RetrievedChunkInfo) (answer string, latency time.Duration, err error)
 ```
+
+`history` 用于多轮指代用例；真实模式会按顺序把历史消息和当前问题传给检索与 LLM。带 `evidence_spans` 的用例使用提取文本中的 rune 字符区间判定主命中，同时输出 Span Hit Rate、证据覆盖率与完整证据率。文档、Chunk、答案片段和直接证据命中率只按携带对应标注的可回答用例计算；报告中的 `metrics_version` 用于阻止新旧分母口径混比。
 
 当前 [`backend/eval/cmd/eval_main.go`](backend/eval/cmd/eval_main.go:27) 已可直接切换 mock/真实模式，并支持在评估运行时覆盖知识库与检索参数配置，无需手改源码。
 

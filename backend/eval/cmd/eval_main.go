@@ -18,6 +18,7 @@ import (
 	"ai-localbase/internal/config"
 	"ai-localbase/internal/model"
 	"ai-localbase/internal/service"
+	"ai-localbase/internal/util"
 )
 
 type evalLLMClient interface {
@@ -25,12 +26,13 @@ type evalLLMClient interface {
 }
 
 type realEvalRuntime struct {
-	appService      *service.AppService
-	llmService      evalLLMClient
-	casesByQuestion map[string]offline.GroundTruthCase
-	realLLM         bool
-	overrides       evalOverrides
-	cleanup         func()
+	appService        *service.AppService
+	llmService        evalLLMClient
+	casesByID         map[string]offline.GroundTruthCase
+	realLLM           bool
+	overrides         evalOverrides
+	preflightWarnings []string
+	cleanup           func()
 }
 
 func main() {
@@ -57,7 +59,7 @@ func main() {
 		evalEmbeddingBaseURL           = flag.String("eval-embedding-base-url", "", "真实模式下覆盖评估请求使用的 Embedding Base URL")
 		evalChatBaseURL                = flag.String("eval-chat-base-url", "", "真实模式下覆盖评估请求使用的 Chat Base URL")
 		evalPathMap                    = flag.String("eval-path-map", "", "真实模式下临时映射 app-state 中的文档路径，格式 from=to，多个映射用逗号分隔")
-		evalFixtureManifest            = flag.String("eval-fixture-manifest", "auto", "评测 fixture manifest 路径；auto 会为 public-v1 数据集自动发现，none 表示关闭")
+		evalFixtureManifest            = flag.String("eval-fixture-manifest", "auto", "评测 fixture manifest 路径；auto 会为 public-v1/hard-v1 数据集自动发现，none 表示关闭")
 		evalAllowMissingSources        = flag.Bool("eval-allow-missing-sources", false, "真实模式下允许数据集 source_documents 引用不存在的知识库或文档")
 		evalAllowFixtureMismatch       = flag.Bool("eval-allow-fixture-mismatch", false, "允许 fixture 与当前索引不一致并继续评估；结果会被标记为不可信")
 		includeDisabled                = flag.Bool("include-disabled", false, "包含 disabled 或 rejected 的评估用例；默认只运行启用样本")
@@ -108,6 +110,7 @@ func main() {
 
 	var retrievalFn offline.RetrievalFunc
 	var generationFn offline.GenerationFunc
+	var preflightWarnings []string
 	defaultRunPrefix := "eval"
 
 	if *mockMode {
@@ -168,6 +171,7 @@ func main() {
 		}
 		retrievalFn = runtime.retrieval
 		generationFn = runtime.generation
+		preflightWarnings = runtime.preflightWarnings
 		defaultRunPrefix = "baseline"
 	}
 
@@ -188,6 +192,7 @@ func main() {
 	runID := buildRunID(defaultRunPrefix, *runPrefix, *runLabel, time.Now())
 	rpt := report.BuildReport(runID, *dataset, results, ds, *hitThreshold)
 	rpt.GenerationMode = resolveGenerationMode(*mockMode, *realLLM)
+	rpt.PreflightWarnings = preflightWarnings
 
 	jsonPath := filepath.Join(*outputDir, runID+".json")
 	if err := rpt.WriteJSON(jsonPath); err != nil {
@@ -214,6 +219,9 @@ func evalFailureReason(rpt *report.Report) string {
 		if result.FailureCategory == offline.FailureCategoryRuntimeError {
 			return "存在检索或生成运行错误，评估不通过"
 		}
+	}
+	if rpt.Metrics.SpanUnlocatedChunks > 0 {
+		return fmt.Sprintf("存在 %d 个目标文档片段无法定位字符偏移，证据区间指标不可信，评估不通过", rpt.Metrics.SpanUnlocatedChunks)
 	}
 	if rpt.Metrics.HitRate < 0.5 {
 		return fmt.Sprintf("HitRate=%.2f%% 低于 50%%，评估不通过", rpt.Metrics.HitRate*100)
@@ -314,6 +322,7 @@ func newRealEvalRuntime(ctx context.Context, ds *offline.Dataset, realLLM bool, 
 	log.Printf("[eval] qdrant connected: %s", serverConfig.QdrantURL)
 
 	var fixtureCaseIDs map[string]struct{}
+	var preflightWarnings []string
 	if fixtureManifest != nil {
 		fixtureCaseIDs = evalFixtureCaseIDs(fixtureManifest)
 		fixtureCheck := inspectEvalFixtureIndex(ctx, fixtureManifestPath, fixtureManifest, ds, loadedState.KnowledgeBases, serverConfig.EvalKnowledgeBaseID, qdrantService)
@@ -322,7 +331,9 @@ func newRealEvalRuntime(ctx context.Context, ds *offline.Dataset, realLLM bool, 
 			if !overrides.evalAllowFixtureMismatch {
 				return nil, fmt.Errorf("fixture 与当前索引不一致，共 %d 处；请使用同一份公开夹具重新上传并等待索引完成后再评估，或显式添加 -eval-allow-fixture-mismatch 继续（结果不可信）\n%s", len(fixtureCheck.Issues), formatted)
 			}
-			log.Printf("[eval] 警告: fixture 与当前索引存在 %d 处不一致，已按 -eval-allow-fixture-mismatch 继续（结果不可信）\n%s", len(fixtureCheck.Issues), formatted)
+			warning := fmt.Sprintf("fixture 与当前索引存在 %d 处不一致，已按 -eval-allow-fixture-mismatch 继续", len(fixtureCheck.Issues))
+			preflightWarnings = append(preflightWarnings, warning)
+			log.Printf("[eval] 警告: %s\n%s", warning, formatted)
 		}
 		if fixtureCheck.KnowledgeBaseID != "" {
 			// A fixture can identify a document by checksum even when its
@@ -333,6 +344,9 @@ func newRealEvalRuntime(ctx context.Context, ds *offline.Dataset, realLLM bool, 
 		}
 		if mapped := applyEvalFixtureSourceMappings(ds, fixtureCheck.SourceMappings); mapped > 0 {
 			log.Printf("[eval] 已将 %d 个 fixture 用例的历史来源 ID 映射到当前索引", mapped)
+		}
+		if mapped := applyEvalFixtureSpanMappings(ds, fixtureCheck.SpanMappings); mapped > 0 {
+			log.Printf("[eval] 已将 %d 个 fixture 用例的证据区间映射到当前索引", mapped)
 		}
 	}
 
@@ -346,7 +360,9 @@ func newRealEvalRuntime(ctx context.Context, ds *offline.Dataset, realLLM bool, 
 		if !overrides.evalAllowMissingSources {
 			return nil, fmt.Errorf("评估数据集引用了当前 app-state 中不存在的来源，共 %d 处；请清理/重建数据集，或显式添加 -eval-allow-missing-sources 继续运行\n%s", len(issues), formatted)
 		}
-		log.Printf("[eval] 警告: 评估数据集存在 %d 处失效来源，已按 -eval-allow-missing-sources 继续运行\n%s", len(issues), formatted)
+		warning := fmt.Sprintf("评估数据集存在 %d 处失效来源，已按 -eval-allow-missing-sources 继续", len(issues))
+		preflightWarnings = append(preflightWarnings, warning)
+		log.Printf("[eval] 警告: %s\n%s", warning, formatted)
 	}
 
 	appService := service.NewAppService(qdrantService, stateStore, nil, serverConfig)
@@ -354,21 +370,20 @@ func newRealEvalRuntime(ctx context.Context, ds *offline.Dataset, realLLM bool, 
 		return nil, fmt.Errorf("未找到可用于评估的知识库: %w", err)
 	}
 
-	casesByQuestion := make(map[string]offline.GroundTruthCase, len(ds.Cases))
+	casesByID := make(map[string]offline.GroundTruthCase, len(ds.Cases))
 	for _, gtCase := range ds.Cases {
-		if _, exists := casesByQuestion[gtCase.Question]; !exists {
-			casesByQuestion[gtCase.Question] = gtCase
-		}
+		casesByID[gtCase.ID] = gtCase
 	}
 
 	runtimeReady = true
 	return &realEvalRuntime{
-		appService:      appService,
-		llmService:      service.NewLLMService(),
-		casesByQuestion: casesByQuestion,
-		realLLM:         realLLM,
-		overrides:       overrides,
-		cleanup:         cleanup,
+		appService:        appService,
+		llmService:        service.NewLLMService(),
+		casesByID:         casesByID,
+		realLLM:           realLLM,
+		overrides:         overrides,
+		preflightWarnings: preflightWarnings,
+		cleanup:           cleanup,
 	}, nil
 }
 
@@ -753,7 +768,13 @@ func resolveEvalFixtureManifestPath(requested, datasetPath string) (string, erro
 	}
 
 	baseName := strings.ToLower(filepath.Base(strings.TrimSpace(datasetPath)))
-	if baseName != "ground_truth_v1.small.json" && !strings.Contains(baseName, "public-v1") {
+	fixtureDir := ""
+	switch {
+	case baseName == "ground_truth_v1.small.json" || strings.Contains(baseName, "public-v1"):
+		fixtureDir = "public-v1"
+	case baseName == "ground_truth_hard_v1.json" || strings.Contains(baseName, "hard-v1") || strings.Contains(baseName, "hard_v1"):
+		fixtureDir = "hard-v1"
+	default:
 		return "", nil
 	}
 	datasetAbsolute, err := filepath.Abs(datasetPath)
@@ -762,10 +783,10 @@ func resolveEvalFixtureManifestPath(requested, datasetPath string) (string, erro
 	}
 	datasetDir := filepath.Dir(datasetAbsolute)
 	candidates := []string{
-		filepath.Join(datasetDir, "..", "fixtures", "public-v1", "manifest.json"),
-		filepath.Join(datasetDir, "..", "..", "fixtures", "public-v1", "manifest.json"),
-		filepath.Join("eval", "fixtures", "public-v1", "manifest.json"),
-		filepath.Join("backend", "eval", "fixtures", "public-v1", "manifest.json"),
+		filepath.Join(datasetDir, "..", "fixtures", fixtureDir, "manifest.json"),
+		filepath.Join(datasetDir, "..", "..", "fixtures", fixtureDir, "manifest.json"),
+		filepath.Join("eval", "fixtures", fixtureDir, "manifest.json"),
+		filepath.Join("backend", "eval", "fixtures", fixtureDir, "manifest.json"),
 	}
 	seen := make(map[string]struct{}, len(candidates))
 	for _, candidate := range candidates {
@@ -782,6 +803,9 @@ func resolveEvalFixtureManifestPath(requested, datasetPath string) (string, erro
 			return candidate, nil
 		}
 	}
+	if fixtureDir == "hard-v1" {
+		return "", fmt.Errorf("找不到 hard-v1 fixture manifest；请通过 -eval-fixture-manifest 指定路径")
+	}
 	return "", nil
 }
 
@@ -797,6 +821,7 @@ type evalFixtureIndexCheck struct {
 	KnowledgeBaseID string
 	Issues          []evalFixtureIndexIssue
 	SourceMappings  map[string][]offline.SourceDocument
+	SpanMappings    map[string][]offline.EvidenceSpan
 }
 
 func evalFixtureCaseIDs(manifest *offline.FixtureManifest) map[string]struct{} {
@@ -817,6 +842,11 @@ type evalFixtureDocumentMatch struct {
 	Document        model.Document
 }
 
+type evalFixtureIndexedDocument struct {
+	evalFixtureDocumentMatch
+	points []service.QdrantStoredPoint
+}
+
 func inspectEvalFixtureIndex(
 	ctx context.Context,
 	manifestPath string,
@@ -826,7 +856,10 @@ func inspectEvalFixtureIndex(
 	configuredKnowledgeBaseID string,
 	qdrant *service.QdrantService,
 ) evalFixtureIndexCheck {
-	check := evalFixtureIndexCheck{SourceMappings: make(map[string][]offline.SourceDocument)}
+	check := evalFixtureIndexCheck{
+		SourceMappings: make(map[string][]offline.SourceDocument),
+		SpanMappings:   make(map[string][]offline.EvidenceSpan),
+	}
 	if manifest == nil {
 		return check
 	}
@@ -846,7 +879,30 @@ func inspectEvalFixtureIndex(
 			casesByID[item.ID] = item
 		}
 	}
+	// The CLI validates the full manifest before filtering disabled cases.
+	// Resolve evidence here for the cases that will actually be evaluated.
+	activeManifest := *manifest
+	activeManifest.Cases = make([]offline.FixtureCase, 0, len(manifest.Cases))
+	for _, fixtureCase := range manifest.Cases {
+		if _, ok := casesByID[fixtureCase.ID]; ok {
+			activeManifest.Cases = append(activeManifest.Cases, fixtureCase)
+		}
+	}
+	spansByCase, err := activeManifest.ResolveEvidenceSpans(manifestPath, dataset, func(path string) (string, error) {
+		return util.ExtractDocumentTextWithContext(ctx, path)
+	})
+	if err != nil {
+		addIssue(evalFixtureIndexIssue{Reason: fmt.Sprintf("解析 fixture 证据区间失败: %v", err)})
+		return check
+	}
+	spanDocumentKeys := make(map[string]struct{})
+	for _, spans := range spansByCase {
+		for _, span := range spans {
+			spanDocumentKeys[span.DocumentKey] = struct{}{}
+		}
+	}
 
+	indexedDocuments := make(map[string]evalFixtureIndexedDocument, len(manifest.Documents))
 	for _, fixtureDocument := range manifest.Documents {
 		documentKey := strings.TrimSpace(fixtureDocument.DocumentKey)
 		fixturePath, err := manifest.ResolveDocumentPath(manifestPath, documentKey)
@@ -947,37 +1003,91 @@ func inspectEvalFixtureIndex(
 				Reason:          fmt.Sprintf("Qdrant 点数量与文档 Chunk 数不一致（文档=%d，Qdrant=%d）", document.ChunkCount, len(points)),
 			})
 		}
-
-		indexedText := evalFixtureIndexedText(points)
-		for _, fixtureCase := range manifest.Cases {
-			if strings.TrimSpace(fixtureCase.DocumentKey) != documentKey || strings.TrimSpace(fixtureCase.Section) == "no-source" {
-				continue
+		indexedDocuments[documentKey] = evalFixtureIndexedDocument{evalFixtureDocumentMatch: match, points: points}
+		var indexedRanges [][2]int
+		if _, targeted := spanDocumentKeys[documentKey]; targeted {
+			hasMissingOffset := false
+			for _, point := range points {
+				charStart, charEnd := evalFixturePointCharRange(point)
+				if _, hasStart := point.Payload["char_start"]; !hasStart || charStart < 0 || charEnd <= charStart {
+					hasMissingOffset = true
+					continue
+				}
+				indexedRanges = append(indexedRanges, [2]int{charStart, charEnd})
 			}
-			gtCase, ok := casesByID[fixtureCase.ID]
-			if !ok || offline.IsNoAnswerCase(gtCase) {
-				continue
-			}
-			if !evalFixtureEvidenceContains(indexedText, gtCase) {
+			if hasMissingOffset {
 				addIssue(evalFixtureIndexIssue{
-					CaseID:          fixtureCase.ID,
 					DocumentKey:     documentKey,
 					KnowledgeBaseID: match.KnowledgeBaseID,
 					DocumentID:      document.ID,
-					Reason:          "Qdrant 索引点中没有覆盖该用例的完整答案或全部答案片段",
+					Reason:          "目标文档存在缺少字符偏移的索引点，无法评估证据区间",
 				})
 			}
-			if len(gtCase.SourceDocuments) > 0 {
-				mappedSource := offline.SourceDocument{
-					KnowledgeBaseID: match.KnowledgeBaseID,
-					DocumentID:      document.ID,
+			sort.Slice(indexedRanges, func(i, j int) bool { return indexedRanges[i][0] < indexedRanges[j][0] })
+		}
+
+		for _, fixtureCase := range activeManifest.Cases {
+			for _, span := range spansByCase[fixtureCase.ID] {
+				if span.DocumentKey != documentKey {
+					continue
 				}
-				if point, found := findEvalFixtureEvidencePoint(points, gtCase); found && !evalFixturePointIsStructured(point) {
-					mappedSource.ChunkID = evalFixturePointChunkID(point)
+				coveredEnd := span.CharStart
+				for _, indexedRange := range indexedRanges {
+					if indexedRange[0] > coveredEnd || coveredEnd >= span.CharEnd {
+						break
+					}
+					coveredEnd = max(coveredEnd, indexedRange[1])
 				}
-				check.SourceMappings[fixtureCase.ID] = []offline.SourceDocument{mappedSource}
+				if coveredEnd < span.CharEnd {
+					addIssue(evalFixtureIndexIssue{
+						CaseID:          fixtureCase.ID,
+						DocumentKey:     documentKey,
+						KnowledgeBaseID: match.KnowledgeBaseID,
+						DocumentID:      document.ID,
+						Reason:          fmt.Sprintf("Qdrant 索引点未完整覆盖证据区间 [%d, %d)", span.CharStart, span.CharEnd),
+					})
+				}
+				check.SpanMappings[fixtureCase.ID] = append(check.SpanMappings[fixtureCase.ID], offline.EvidenceSpan{
+					DocumentID: document.ID,
+					CharStart:  span.CharStart,
+					CharEnd:    span.CharEnd,
+				})
 			}
 		}
 	}
+
+	for _, fixtureCase := range activeManifest.Cases {
+		gtCase := casesByID[fixtureCase.ID]
+		if offline.IsNoAnswerCase(gtCase) {
+			continue
+		}
+		documentKey := strings.TrimSpace(fixtureCase.DocumentKey)
+		primary, ok := indexedDocuments[documentKey]
+		if !ok {
+			continue // The document check already reported why it could not read the index.
+		}
+		evidenceTexts := evalFixtureEvidenceTexts(fixtureCase, spansByCase[fixtureCase.ID], indexedDocuments)
+		if !evalFixtureEvidenceContains(evidenceTexts, gtCase) {
+			addIssue(evalFixtureIndexIssue{
+				CaseID:          fixtureCase.ID,
+				DocumentKey:     documentKey,
+				KnowledgeBaseID: primary.KnowledgeBaseID,
+				DocumentID:      primary.Document.ID,
+				Reason:          "Qdrant 索引点中没有覆盖该用例的完整答案或全部答案片段",
+			})
+		}
+		if len(gtCase.SourceDocuments) > 0 {
+			mappedSource := offline.SourceDocument{
+				KnowledgeBaseID: primary.KnowledgeBaseID,
+				DocumentID:      primary.Document.ID,
+			}
+			if point, found := findEvalFixtureEvidencePoint(primary.points, gtCase); found && !evalFixturePointIsStructured(point) {
+				mappedSource.ChunkID = evalFixturePointChunkID(point)
+			}
+			check.SourceMappings[fixtureCase.ID] = []offline.SourceDocument{mappedSource}
+		}
+	}
+
 	return check
 }
 
@@ -997,6 +1107,22 @@ func applyEvalFixtureSourceMappings(dataset *offline.Dataset, mappings map[strin
 			continue
 		}
 		dataset.Cases[index].SourceDocuments = append([]offline.SourceDocument(nil), sources...)
+		mapped++
+	}
+	return mapped
+}
+
+func applyEvalFixtureSpanMappings(dataset *offline.Dataset, mappings map[string][]offline.EvidenceSpan) int {
+	if dataset == nil || len(mappings) == 0 {
+		return 0
+	}
+	mapped := 0
+	for index := range dataset.Cases {
+		spans, ok := mappings[strings.TrimSpace(dataset.Cases[index].ID)]
+		if !ok || len(spans) == 0 {
+			continue
+		}
+		dataset.Cases[index].EvidenceSpans = append([]offline.EvidenceSpan(nil), spans...)
 		mapped++
 	}
 	return mapped
@@ -1091,6 +1217,26 @@ func evalFixturePointChunkIndex(point service.QdrantStoredPoint) int {
 	return int(^uint(0) >> 1)
 }
 
+func evalFixturePointCharRange(point service.QdrantStoredPoint) (int, int) {
+	return evalFixturePayloadInt(point.Payload["char_start"]), evalFixturePayloadInt(point.Payload["char_end"])
+}
+
+func evalFixturePayloadInt(value any) int {
+	switch typed := value.(type) {
+	case int:
+		return typed
+	case int64:
+		return int(typed)
+	case float64:
+		return int(typed)
+	case json.Number:
+		if parsed, err := typed.Int64(); err == nil {
+			return int(parsed)
+		}
+	}
+	return 0
+}
+
 func evalFixtureKnowledgeBaseIDs(knowledgeBases map[string]model.KnowledgeBase, configured string) ([]string, error) {
 	configured = strings.TrimSpace(configured)
 	if configured != "" {
@@ -1148,6 +1294,52 @@ func evalFixtureDocumentFilter(documentID string) map[string]any {
 	}
 }
 
+func evalFixtureEvidenceTexts(fixtureCase offline.FixtureCase, spans []offline.FixtureSpan, documents map[string]evalFixtureIndexedDocument) []string {
+	primaryKey := strings.TrimSpace(fixtureCase.DocumentKey)
+	if len(fixtureCase.Evidence) == 0 {
+		return []string{evalFixtureIndexedText(documents[primaryKey].points)}
+	}
+
+	spansByDocument := make(map[string][]offline.FixtureSpan)
+	for _, evidence := range fixtureCase.Evidence {
+		key := firstNonEmpty(strings.TrimSpace(evidence.DocumentKey), primaryKey)
+		spansByDocument[key] = nil
+	}
+	for _, span := range spans {
+		spansByDocument[span.DocumentKey] = append(spansByDocument[span.DocumentKey], span)
+	}
+
+	texts := make([]string, 0, len(spansByDocument))
+	for key, documentSpans := range spansByDocument {
+		points := documents[key].points
+		if len(documentSpans) == 0 {
+			// Structured documents do not use character spans.
+			texts = append(texts, evalFixtureIndexedText(points))
+			continue
+		}
+		relevantPoints := make([]service.QdrantStoredPoint, 0, len(points))
+		for _, point := range points {
+			start, end := evalFixturePointCharRange(point)
+			if _, hasStart := point.Payload["char_start"]; !hasStart || start < 0 || end <= start {
+				continue
+			}
+			for _, span := range documentSpans {
+				if start < span.CharEnd && end > span.CharStart {
+					relevantPoints = append(relevantPoints, point)
+					break
+				}
+			}
+		}
+		sort.SliceStable(relevantPoints, func(i, j int) bool {
+			left, _ := evalFixturePointCharRange(relevantPoints[i])
+			right, _ := evalFixturePointCharRange(relevantPoints[j])
+			return left < right
+		})
+		texts = append(texts, evalFixtureIndexedText(relevantPoints))
+	}
+	return texts
+}
+
 func evalFixtureIndexedText(points []service.QdrantStoredPoint) string {
 	texts := make([]string, 0, len(points))
 	for _, point := range points {
@@ -1160,20 +1352,31 @@ func evalFixtureIndexedText(points []service.QdrantStoredPoint) string {
 	return strings.Join(texts, "\n")
 }
 
-func evalFixtureEvidenceContains(indexedText string, gtCase offline.GroundTruthCase) bool {
-	indexedText = normalizeFixtureComparisonText(indexedText)
-	if indexedText == "" {
+func evalFixtureEvidenceContains(indexedTexts []string, gtCase offline.GroundTruthCase) bool {
+	normalizedTexts := make([]string, len(indexedTexts))
+	for i, text := range indexedTexts {
+		normalizedTexts[i] = normalizeFixtureComparisonText(text)
+	}
+	contains := func(value string) bool {
+		normalized := normalizeFixtureComparisonText(value)
+		if normalized == "" {
+			return false
+		}
+		for _, text := range normalizedTexts {
+			if strings.Contains(text, normalized) {
+				return true
+			}
+		}
 		return false
 	}
-	if answer := normalizeFixtureComparisonText(gtCase.Answer); answer != "" && strings.Contains(indexedText, answer) {
+	if contains(gtCase.Answer) {
 		return true
 	}
 	if len(gtCase.AnswerSnippets) == 0 {
 		return false
 	}
 	for _, snippet := range gtCase.AnswerSnippets {
-		normalizedSnippet := normalizeFixtureComparisonText(snippet)
-		if normalizedSnippet == "" || !strings.Contains(indexedText, normalizedSnippet) {
+		if !contains(snippet) {
 			return false
 		}
 	}
@@ -1282,11 +1485,11 @@ func parseOptionalBool(value string) (bool, error) {
 	}
 }
 
-func (r *realEvalRuntime) retrieval(ctx context.Context, question string) ([]offline.RetrievedChunkInfo, time.Duration, error) {
+func (r *realEvalRuntime) retrieval(ctx context.Context, query offline.Query) ([]offline.RetrievedChunkInfo, time.Duration, error) {
 	startedAt := time.Now()
-	gtCase, ok := r.casesByQuestion[question]
+	gtCase, ok := r.casesByID[query.CaseID]
 	if !ok {
-		return nil, time.Since(startedAt), fmt.Errorf("数据集中未找到问题对应的用例: %s", question)
+		return nil, time.Since(startedAt), fmt.Errorf("数据集中未找到 CaseID 对应的用例: %s", query.CaseID)
 	}
 
 	knowledgeBaseID, err := r.resolveKnowledgeBaseID(gtCase)
@@ -1301,14 +1504,11 @@ func (r *realEvalRuntime) retrieval(ctx context.Context, question string) ([]off
 		EnableQueryRewrite:      r.overrides.retrievalQueryRewrite,
 		QueryRewriteMaxVariants: r.overrides.retrievalQueryRewriteVariants,
 		Config:                  r.evalChatConfig(),
-		Messages: []model.ChatMessage{{
-			Role:    "user",
-			Content: question,
-		}},
-		Embedding: r.evalEmbeddingConfig(),
+		Messages:                evalMessages(query),
+		Embedding:               r.evalEmbeddingConfig(),
 	}
 
-	chunks, err := r.appService.EvaluateRetrieve(req)
+	chunks, err := r.appService.EvaluateRetrieveWithContext(ctx, req)
 	latency := time.Since(startedAt)
 	if err != nil {
 		return nil, latency, fmt.Errorf("真实检索失败 (kb=%s): %w", knowledgeBaseID, err)
@@ -1322,15 +1522,17 @@ func (r *realEvalRuntime) retrieval(ctx context.Context, question string) ([]off
 			ChunkID:         chunk.ID,
 			Text:            chunk.Text,
 			Score:           chunk.Score,
+			CharStart:       chunk.CharStart,
+			CharEnd:         chunk.CharEnd,
 		})
 	}
 	return result, latency, nil
 }
 
-func (r *realEvalRuntime) generation(ctx context.Context, question string, chunks []offline.RetrievedChunkInfo) (string, time.Duration, error) {
+func (r *realEvalRuntime) generation(ctx context.Context, query offline.Query, chunks []offline.RetrievedChunkInfo) (string, time.Duration, error) {
 	startedAt := time.Now()
 	if !r.realLLM {
-		return buildSummaryAnswer(question, chunks), time.Since(startedAt), nil
+		return buildSummaryAnswer(query.Question, chunks), time.Since(startedAt), nil
 	}
 
 	chatConfig := r.evalChatConfig()
@@ -1338,9 +1540,11 @@ func (r *realEvalRuntime) generation(ctx context.Context, question string, chunk
 		return "", time.Since(startedAt), fmt.Errorf("真实 LLM 生成失败：未配置 Chat 模型")
 	}
 
-	prompt := buildRealLLMPrompt(question, chunks)
+	prompt := buildRealLLMPrompt(query.Question, chunks)
+	messages := evalMessages(query)
+	messages[len(messages)-1].Content = prompt
 	resp, err := r.llmService.ChatWithContext(ctx, model.ChatCompletionRequest{
-		Messages: []model.ChatMessage{{Role: "user", Content: prompt}},
+		Messages: messages,
 		Config:   chatConfig,
 	})
 	latency := time.Since(startedAt)
@@ -1438,6 +1642,17 @@ func buildRealLLMPrompt(question string, chunks []offline.RetrievedChunkInfo) st
 	return fmt.Sprintf("请严格基于以下检索上下文回答问题；如果上下文不足，请明确说明，不要编造。\n\n问题：%s\n\n检索上下文：\n%s", question, strings.Join(parts, "\n\n"))
 }
 
+func evalMessages(query offline.Query) []model.ChatMessage {
+	messages := make([]model.ChatMessage, 0, len(query.History)+1)
+	for _, turn := range query.History {
+		messages = append(messages, model.ChatMessage{
+			Role:    strings.ToLower(strings.TrimSpace(turn.Role)),
+			Content: turn.Content,
+		})
+	}
+	return append(messages, model.ChatMessage{Role: "user", Content: query.Question})
+}
+
 func minInt(a, b int) int {
 	if a < b {
 		return a
@@ -1449,12 +1664,17 @@ func printSummary(rpt *report.Report) {
 	fmt.Println()
 	fmt.Println("====== RAG 评估摘要 ======")
 	fmt.Printf("RunID:          %s\n", rpt.RunID)
+	fmt.Printf("指标版本:       %d\n", rpt.MetricsVersion)
 	fmt.Printf("总用例数:       %d\n", rpt.Metrics.TotalCases)
 	fmt.Printf("命中率:         %.2f%%\n", rpt.Metrics.HitRate*100)
-	fmt.Printf("文档命中率:     %.2f%%\n", rpt.Metrics.DocumentHitRate*100)
-	fmt.Printf("Chunk 命中率:    %.2f%%\n", rpt.Metrics.ChunkHitRate*100)
-	fmt.Printf("答案片段命中率: %.2f%%\n", rpt.Metrics.AnswerSnippetHitRate*100)
-	fmt.Printf("直接证据命中率: %.2f%%\n", rpt.Metrics.DirectEvidenceHitRate*100)
+	fmt.Printf("文档命中率:     %.2f%% (标注 %d 用例)\n", rpt.Metrics.DocumentHitRate*100, rpt.Metrics.DocumentAnnotatedCases)
+	fmt.Printf("Chunk 命中率:    %.2f%% (标注 %d 用例)\n", rpt.Metrics.ChunkHitRate*100, rpt.Metrics.ChunkAnnotatedCases)
+	fmt.Printf("答案片段命中率: %.2f%% (标注 %d 用例)\n", rpt.Metrics.AnswerSnippetHitRate*100, rpt.Metrics.SnippetAnnotatedCases)
+	fmt.Printf("直接证据命中率: %.2f%% (标注 %d 用例)\n", rpt.Metrics.DirectEvidenceHitRate*100, rpt.Metrics.DirectEvidenceAnnotatedCases)
+	fmt.Printf("证据区间命中率: %.2f%% (标注 %d 用例)\n", rpt.Metrics.SpanHitRate*100, rpt.Metrics.SpanAnnotatedCases)
+	fmt.Printf("证据覆盖率:     %.2f%%\n", rpt.Metrics.EvidenceRecall*100)
+	fmt.Printf("完整证据率:     %.2f%%\n", rpt.Metrics.CompleteEvidenceRate*100)
+	fmt.Printf("无法定位片段:   %d\n", rpt.Metrics.SpanUnlocatedChunks)
 	fmt.Printf("Faithfulness:   %.2f%%\n", rpt.Metrics.FaithfulnessScore*100)
 	fmt.Printf("未支撑答案率:   %.2f%%\n", rpt.Metrics.HallucinationRate*100)
 	fmt.Printf("未支撑陈述率:   %.2f%%\n", rpt.Metrics.UnsupportedClaimRate*100)
@@ -1466,21 +1686,21 @@ func printSummary(rpt *report.Report) {
 	fmt.Println("=========================")
 }
 
-func mockRetrieval(ctx context.Context, question string) ([]offline.RetrievedChunkInfo, time.Duration, error) {
+func mockRetrieval(ctx context.Context, query offline.Query) ([]offline.RetrievedChunkInfo, time.Duration, error) {
 	latency := 10 * time.Millisecond
 	chunks := []offline.RetrievedChunkInfo{
 		{
 			ChunkID:    "mock-chunk-1",
 			DocumentID: "mock-doc-1",
-			Text:       "这是一个模拟检索结果，用于测试评估框架。" + question,
+			Text:       "这是一个模拟检索结果，用于测试评估框架。" + query.Question,
 			Score:      0.85,
 		},
 	}
 	return chunks, latency, nil
 }
 
-func mockGeneration(ctx context.Context, question string, chunks []offline.RetrievedChunkInfo) (string, time.Duration, error) {
+func mockGeneration(ctx context.Context, query offline.Query, chunks []offline.RetrievedChunkInfo) (string, time.Duration, error) {
 	latency := 50 * time.Millisecond
-	answer := fmt.Sprintf("这是关于 '%s' 的模拟回答。", question)
+	answer := fmt.Sprintf("这是关于 '%s' 的模拟回答。", query.Question)
 	return answer, latency, nil
 }

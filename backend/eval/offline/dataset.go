@@ -21,12 +21,29 @@ type GroundTruthCase struct {
 	Notes           string           `json:"notes"`
 	ReviewStatus    string           `json:"review_status,omitempty"`
 	Disabled        bool             `json:"disabled,omitempty"`
+	// History holds the turns before Question, for follow-up and coreference cases.
+	History []ConversationTurn `json:"history,omitempty"`
+	// EvidenceSpans are gold evidence ranges; when present they decide the primary hit.
+	EvidenceSpans []EvidenceSpan `json:"evidence_spans,omitempty"`
 }
 
 type SourceDocument struct {
 	KnowledgeBaseID string `json:"knowledge_base_id"`
 	DocumentID      string `json:"document_id"`
 	ChunkID         string `json:"chunk_id"`
+}
+
+type ConversationTurn struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// EvidenceSpan is a half-open rune range in the document's extracted text, the
+// same coordinate system as indexed chunk offsets.
+type EvidenceSpan struct {
+	DocumentID string `json:"document_id"`
+	CharStart  int    `json:"char_start"`
+	CharEnd    int    `json:"char_end"`
 }
 
 type Dataset struct {
@@ -72,7 +89,16 @@ func (d *Dataset) Validate() error {
 		if question == "" {
 			return fmt.Errorf("case %d (%s): Question is required", i, c.ID)
 		}
-		questionKey := normalizeDatasetKey(question)
+		for turnIndex, turn := range c.History {
+			role := strings.ToLower(strings.TrimSpace(turn.Role))
+			if role != "user" && role != "assistant" {
+				return fmt.Errorf("case %d (%s): history[%d].role must be user or assistant", i, caseID, turnIndex)
+			}
+			if strings.TrimSpace(turn.Content) == "" {
+				return fmt.Errorf("case %d (%s): history[%d].content is empty", i, caseID, turnIndex)
+			}
+		}
+		questionKey := datasetQuestionKey(c)
 		if _, exists := seenQuestions[questionKey]; exists {
 			return fmt.Errorf("case %d (%s): duplicate question", i, caseID)
 		}
@@ -96,6 +122,14 @@ func (d *Dataset) Validate() error {
 				return fmt.Errorf("case %d (%s): source_documents[%d].document_id is required", i, caseID, sourceIndex)
 			}
 		}
+		for spanIndex, span := range c.EvidenceSpans {
+			if strings.TrimSpace(span.DocumentID) == "" {
+				return fmt.Errorf("case %d (%s): evidence_spans[%d].document_id is required", i, caseID, spanIndex)
+			}
+			if span.CharStart < 0 || span.CharEnd <= span.CharStart {
+				return fmt.Errorf("case %d (%s): evidence_spans[%d] must satisfy 0 <= char_start < char_end", i, caseID, spanIndex)
+			}
+		}
 		status := strings.ToLower(strings.TrimSpace(c.ReviewStatus))
 		if status != "" && status != "pending" && status != "approved" && status != "rejected" && status != "disabled" {
 			return fmt.Errorf("case %d (%s): unsupported review_status %q", i, caseID, c.ReviewStatus)
@@ -106,6 +140,15 @@ func (d *Dataset) Validate() error {
 
 func normalizeDatasetKey(value string) string {
 	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(value))), " ")
+}
+
+// A follow-up question may repeat verbatim under a different history.
+func datasetQuestionKey(c GroundTruthCase) string {
+	parts := make([]string, 0, len(c.History)+1)
+	for _, turn := range c.History {
+		parts = append(parts, strings.ToLower(strings.TrimSpace(turn.Role))+":"+normalizeDatasetKey(turn.Content))
+	}
+	return strings.Join(append(parts, normalizeDatasetKey(c.Question)), "\n")
 }
 
 // EnabledCases returns a copy that excludes explicitly disabled or rejected cases.

@@ -557,61 +557,16 @@ func looksLikeTableCase(gt GroundTruthCase) bool {
 
 // ComputeHitRate 计算命中率
 func ComputeHitRate(results []CaseResult, gts []GroundTruthCase, threshold float64) float64 {
-	if len(results) == 0 {
-		return 0.0
-	}
-
-	groundTruthByID := groundTruthIndex(gts)
-	hits := 0
-	evaluated := 0
-	for i, res := range results {
-		gt, ok := groundTruthForResult(res, i, gts, groundTruthByID)
-		if !ok {
-			continue
-		}
-		if isNoAnswerCase(gt) {
-			continue
-		}
-		evaluated++
-		if hit, _ := IsHit(res, gt, threshold); hit {
-			hits++
-		}
-	}
-	if evaluated == 0 {
-		return 0
-	}
-	return float64(hits) / float64(evaluated)
+	return computeClassificationRates(results, gts, threshold).hitRate
 }
 
 // ComputeMRR 计算 MRR
 func ComputeMRR(results []CaseResult, gts []GroundTruthCase, threshold float64) float64 {
-	if len(results) == 0 {
-		return 0.0
-	}
-
-	groundTruthByID := groundTruthIndex(gts)
-	var sumReciprocalRank float64
-	evaluated := 0
-	for i, res := range results {
-		gt, ok := groundTruthForResult(res, i, gts, groundTruthByID)
-		if !ok {
-			continue
-		}
-		if isNoAnswerCase(gt) {
-			continue
-		}
-		evaluated++
-		if hit, rank := IsHit(res, gt, threshold); hit && rank > 0 {
-			sumReciprocalRank += 1.0 / float64(rank)
-		}
-	}
-	if evaluated == 0 {
-		return 0
-	}
-	return sumReciprocalRank / float64(evaluated)
+	return computeClassificationRates(results, gts, threshold).mrr
 }
 
 type classificationRates struct {
+	hitRate, mrr                                           float64
 	document, chunk, snippet, direct                       float64
 	documentCases, chunkCases, snippetCases, directCases   int
 	spanCases, unlocatedChunks                             int
@@ -621,16 +576,33 @@ type classificationRates struct {
 // Each rate divides by the answerable cases carrying the matching annotation;
 // an unannotated case cannot hit, so counting it would only dilute the rate.
 func computeClassificationRates(results []CaseResult, gts []GroundTruthCase, threshold float64) classificationRates {
-	var rates classificationRates
+	// Match first: older callers can identify a result by its original position.
+	// Sort the matched cases for reproducible floating-point sums without
+	// changing the case order displayed in either report.
+	type scoringCase struct {
+		resultIndex int
+		truth       GroundTruthCase
+	}
 	groundTruthByID := groundTruthIndex(gts)
-	var documentHits, chunkHits, snippetHits, directHits, spanHits, completeHits int
-	var spanReciprocalRanks, recallSum float64
+	answerable := make([]scoringCase, 0, len(results))
 	for index, result := range results {
 		gt, ok := groundTruthForResult(result, index, gts, groundTruthByID)
-		if !ok || isNoAnswerCase(gt) {
-			continue
+		if ok && !isNoAnswerCase(gt) {
+			answerable = append(answerable, scoringCase{index, gt})
 		}
-		classification := ClassifyHit(result, gt, threshold)
+	}
+	sort.SliceStable(answerable, func(i, j int) bool { return answerable[i].truth.ID < answerable[j].truth.ID })
+
+	var rates classificationRates
+	var hits, documentHits, chunkHits, snippetHits, directHits, spanHits, completeHits int
+	var reciprocalRanks, spanReciprocalRanks, recallSum float64
+	for _, item := range answerable {
+		gt := item.truth
+		classification := ClassifyHit(results[item.resultIndex], gt, threshold)
+		if classification.Hit {
+			hits++
+			reciprocalRanks += 1.0 / float64(classification.Rank)
+		}
 		exactChunk := hasExactChunkSource(gt)
 		snippets := hasSnippetAnnotation(gt)
 		if hasSourceDocumentAnnotation(gt) || classification.SpanEvaluated {
@@ -670,6 +642,8 @@ func computeClassificationRates(results []CaseResult, gts []GroundTruthCase, thr
 			}
 		}
 	}
+	rates.hitRate = ratio(float64(hits), len(answerable))
+	rates.mrr = ratio(reciprocalRanks, len(answerable))
 	rates.document = ratio(float64(documentHits), rates.documentCases)
 	rates.chunk = ratio(float64(chunkHits), rates.chunkCases)
 	rates.snippet = ratio(float64(snippetHits), rates.snippetCases)
@@ -839,8 +813,6 @@ func Aggregate(results []CaseResult, gts []GroundTruthCase, threshold float64) A
 	retrievalP50, retrievalP95 := ComputeLatencyPercentiles(retrievalLatencies)
 	generationP50, generationP95 := ComputeLatencyPercentiles(generationLatencies)
 
-	hitRate := ComputeHitRate(results, gts, threshold)
-	mrr := ComputeMRR(results, gts, threshold)
 	rates := computeClassificationRates(results, gts, threshold)
 	answerableCases, noAnswerCases, noAnswerCorrectCases := computeCaseTypeMetrics(results, gts, threshold)
 	faithfulnessScore, hallucinationRate, unsupportedClaimRate, faithfulnessEvaluatedCases, unsupportedAnswerCases := computeFaithfulnessMetrics(results)
@@ -855,7 +827,7 @@ func Aggregate(results []CaseResult, gts []GroundTruthCase, threshold float64) A
 		NoAnswerCases:                noAnswerCases,
 		NoAnswerCorrectCases:         noAnswerCorrectCases,
 		NoAnswerAccuracy:             noAnswerAccuracy,
-		HitRate:                      hitRate,
+		HitRate:                      rates.hitRate,
 		DocumentHitRate:              rates.document,
 		ChunkHitRate:                 rates.chunk,
 		AnswerSnippetHitRate:         rates.snippet,
@@ -875,7 +847,7 @@ func Aggregate(results []CaseResult, gts []GroundTruthCase, threshold float64) A
 		UnsupportedClaimRate:         unsupportedClaimRate,
 		FaithfulnessEvaluatedCases:   faithfulnessEvaluatedCases,
 		UnsupportedAnswerCases:       unsupportedAnswerCases,
-		MRR:                          mrr,
+		MRR:                          rates.mrr,
 		LatencyRetrievalP50:          retrievalP50,
 		LatencyRetrievalP95:          retrievalP95,
 		LatencyGenerationP50:         generationP50,

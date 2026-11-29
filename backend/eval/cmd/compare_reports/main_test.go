@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -153,6 +154,60 @@ func TestEmptyComparisonCannotPassRegressionGate(t *testing.T) {
 	for _, comparison := range []report.ReportComparison{{}, {Comparable: true}} {
 		if !hasRegression(comparison) || !strings.Contains(renderMarkdown(comparison, "baseline", "candidate"), "缺少有效的可比指标") {
 			t.Fatalf("empty metrics must not imply a passed comparison: %#v", comparison)
+		}
+	}
+}
+
+func TestQualityGatesIgnoreCaseOrderAndRejectRealEvidenceLoss(t *testing.T) {
+	var dataset offline.Dataset
+	var results []offline.CaseResult
+	for index, id := range []string{"a", "b", "c"} {
+		dataset.Cases = append(dataset.Cases, offline.GroundTruthCase{
+			ID: id, AnswerType: "extractive", Answer: "synthetic answer",
+			EvidenceSpans: []offline.EvidenceSpan{
+				{DocumentID: id, CharEnd: 1}, {DocumentID: id, CharStart: 1, CharEnd: 10},
+			},
+		})
+		results = append(results, offline.CaseResult{
+			CaseID: id, HitRank: 1, DirectEvidenceHit: true,
+			RetrievedChunks: []offline.RetrievedChunkInfo{{DocumentID: id, CharEnd: index + 1}},
+		})
+	}
+	makeReport := func() *report.Report {
+		rpt := report.BuildReport("synthetic", "synthetic.json", results, &dataset, 0.5)
+		rpt.GenerationMode = report.GenerationModeRetrievalSummary
+		return rpt
+	}
+	baseline := makeReport()
+	root := t.TempDir()
+	baselinePath, candidatePath := filepath.Join(root, "baseline.json"), filepath.Join(root, "candidate.json")
+	if err := baseline.WriteJSON(baselinePath); err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(results)
+	slices.Reverse(dataset.Cases)
+	for _, loseEvidence := range []bool{false, true} {
+		if loseEvidence {
+			results[0].RetrievedChunks[0].CharEnd--
+		}
+		candidate := makeReport()
+		if candidate.Cases[0].CaseID != "c" || candidate.EvaluationInputFingerprint != baseline.EvaluationInputFingerprint {
+			t.Fatal("reports must retain presentation order and compare the same gold")
+		}
+		if (candidate.Metrics.EvidenceRecall == baseline.Metrics.EvidenceRecall) == loseEvidence {
+			t.Fatalf("baseline recall %.18g, candidate %.18g, evidence lost=%v", baseline.Metrics.EvidenceRecall, candidate.Metrics.EvidenceRecall, loseEvidence)
+		}
+		if err := candidate.WriteJSON(candidatePath); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-baseline", baselinePath, "-candidate", candidatePath, "-fail-on-regression"}, &stdout, &stderr)
+		if (code == 0) == loseEvidence || stderr.Len() != 0 {
+			t.Fatalf("comparison exit code=%d, evidence lost=%v, error=%s", code, loseEvidence, &stderr)
+		}
+		decision := report.RecommendStrategy(baseline, []report.StrategyCandidate{{Name: "candidate", Report: candidate}}, report.DefaultStrategyPolicy())
+		if decision.Approved == loseEvidence {
+			t.Fatalf("strategy approval=%v, evidence lost=%v: %v", decision.Approved, loseEvidence, decision)
 		}
 	}
 }

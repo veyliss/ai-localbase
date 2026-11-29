@@ -94,6 +94,80 @@ test.describe('聊天工作区回归', () => {
     })
   }
 
+  test('历史会话加载期间输入的草稿随首个会话恢复', async ({ page }) => {
+    const { conversation } = await installChatMocks(page, 0)
+    let releaseHistory!: () => void
+    const pendingHistory = new Promise<void>((resolve) => { releaseHistory = resolve })
+    await page.route('**/api/conversations/original-conversation', async (route) => {
+      await pendingHistory
+      await route.fulfill({ json: { ...conversation, messages: [] } })
+    })
+    await page.goto('/')
+    const input = page.getByPlaceholder('输入您的问题', { exact: false })
+    await input.fill('启动期间的草稿')
+    releaseHistory()
+    await expect(page.locator('.conversation-item.active')).toContainText('原会话')
+    await expect(input).toHaveValue('启动期间的草稿')
+  })
+
+  for (const switchConversation of [true, false]) {
+    test(switchConversation ? '迟到的 409 只回滚发起会话' : '409 保留等待期间新写的草稿', async ({ page }) => {
+      const { conversation } = await installChatMocks(page, 3)
+      const other = {
+        id: 'other-conversation', title: '其他会话', knowledgeBaseId: 'kb-test', documentId: '',
+        knowledgeScope: 'selected', scopeVersion: 1, createdAt: timestamp, updatedAt: timestamp,
+        messageCount: 3, messages: [1, 2, 3].map((i) => ({
+          id: `other-${i}`, role: 'user', content: `其他消息 ${i}`, createdAt: timestamp,
+        })),
+      }
+      await page.route('**/api/conversations', (route) => route.fulfill({ json: { items: [conversation, other] } }))
+      await page.route('**/api/conversations/other-conversation', (route) => route.fulfill({ json: other }))
+      await page.route('**/api/config', (route) => route.fulfill({ json: {
+        chat: { provider: 'openai' }, embedding: { provider: 'openai' }, mcp: {}, retrieval: {},
+      } }))
+      const pendingRequest = page.waitForRequest((request) => request.url().includes('/v1/chat/completions'))
+      let releaseConflict!: () => void
+      const pendingConflict = new Promise<void>((resolve) => { releaseConflict = resolve })
+      await page.route(/\/v1\/chat\/completions(?:\/stream)?$/, async (route) => {
+        if (route.request().postDataJSON().conversationId === 'original-conversation') {
+          await pendingConflict
+          return route.fulfill({ status: 409, json: { error: '合成范围冲突' } })
+        }
+        if (route.request().url().endsWith('/stream')) {
+          return route.fulfill({ contentType: 'text/event-stream', body: 'event: done\ndata: {"content":"乙回答"}\n\n' })
+        }
+        return route.fulfill({ json: { choices: [{ message: { role: 'assistant', content: '乙回答' } }] } })
+      })
+      await page.goto('/')
+      const input = page.getByPlaceholder('输入您的问题', { exact: false })
+      const send = page.getByRole('button', { name: '发送消息' })
+      await expect(page.locator('.conversation-item.active')).toContainText('原会话')
+      await input.fill(draft)
+      await send.click()
+      await pendingRequest
+      await expect(input).toHaveValue('')
+      if (switchConversation) {
+        await page.getByRole('button', { name: /其他会话.*条消息/ }).click()
+        await expect(page.locator('.conversation-item.active')).toContainText('其他会话')
+        await input.fill('乙问题')
+        await send.click()
+        await expect(page.getByText('乙回答', { exact: true })).toBeVisible()
+      }
+      await input.fill('等待期间的新草稿')
+      releaseConflict()
+      const original = page.getByRole('button', { name: /原会话.*3 条消息/ })
+      await expect(original).toBeVisible()
+      await expect(input).toHaveValue('等待期间的新草稿')
+      if (switchConversation) {
+        await expect(page.locator('.conversation-item.active')).toContainText('5 条消息')
+        await original.click()
+        await expect(input).toHaveValue(draft)
+      } else {
+        await expect(page.getByText(scopeNotice, { exact: true })).toBeVisible()
+      }
+    })
+  }
+
   for (const width of [390, 769, 1024, 1440]) {
     test(`通知显示期间仍可发送（${width}px）`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })

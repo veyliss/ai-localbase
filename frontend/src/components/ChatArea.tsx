@@ -26,7 +26,9 @@ interface ChatAreaProps {
   generatingConversationTitle: string
   enforceSingleFlight: boolean
   onChatModeChange: (mode: ChatMode) => void
-  onSendMessage: (content: string) => Promise<boolean>
+  inputValue: string
+  onInputChange: (value: string) => void
+  onSendMessage: (content: string, fromComposer: boolean) => Promise<void>
   onClearConversation: () => void
   onEditMessage?: (messageId: string, newContent: string) => Promise<void>
   onDeleteMessage?: (messageId: string) => Promise<void>
@@ -70,6 +72,8 @@ const ChatArea: React.FC<ChatAreaProps> = ({
   generatingConversationTitle,
   enforceSingleFlight,
   onChatModeChange,
+  inputValue,
+  onInputChange,
   onSendMessage,
   onClearConversation,
   onEditMessage,
@@ -78,7 +82,6 @@ const ChatArea: React.FC<ChatAreaProps> = ({
   onExportConversation,
   onOpenCitationSource,
 }) => {
-  const [inputValue, setInputValue] = useState('')
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
   const [showModeMenu, setShowModeMenu] = useState(false)
   const [showClearConfirm, setShowClearConfirm] = useState(false)
@@ -156,11 +159,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({
       return
     }
 
-    setInputValue('')
-    const accepted = await onSendMessage(content)
-    if (!accepted) {
-      setInputValue((current) => current || content)
-    }
+    await onSendMessage(content, true)
   }
 
   const handleKeyDown = async (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -300,13 +299,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({
                   type="button"
                   className="prompt-chip"
                   disabled={enforceSingleFlight && isGlobalGenerating}
-                  onClick={() => {
-                    void onSendMessage(prompt).then((accepted) => {
-                      if (!accepted) {
-                        setInputValue((current) => current || prompt)
-                      }
-                    })
-                  }}
+                  onClick={() => { void onSendMessage(prompt, false) }}
                 >
                   {prompt}
                 </button>
@@ -429,7 +422,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({
           <textarea
             ref={textareaRef}
             value={inputValue}
-            onChange={(event) => setInputValue(event.target.value)}
+            onChange={(event) => onInputChange(event.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={
               enforceSingleFlight && isGlobalGenerating

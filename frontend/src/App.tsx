@@ -19,7 +19,7 @@ import { useKnowledgeWorkspaceState } from './hooks/useKnowledgeWorkspaceState'
 import { useAppPreferencesState } from './hooks/useAppPreferencesState'
 import { useConversationWorkspaceState } from './hooks/useConversationWorkspaceState'
 import { useAppBootstrap } from './app/useAppBootstrap'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   API_BASE_PATH,
   addEvalDatasetCandidate,
@@ -502,6 +502,36 @@ function AppContent() {
     [activeConversationId, conversations],
   )
 
+  const [conversationDrafts, setConversationDrafts] = useState<Record<string, string>>({})
+  // Bootstrap replaces its temporary conversation once the saved history loads.
+  const initialConversationId = useRef(activeConversation.id)
+  useLayoutEffect(() => {
+    const initialId = initialConversationId.current
+    if (!initialId || !activeConversationId) return
+    initialConversationId.current = ''
+    setConversationDrafts((previous) => {
+      if (initialId === activeConversationId || !previous[initialId]) return previous
+      const next = { ...previous, [activeConversationId]: previous[activeConversationId] || previous[initialId] }
+      delete next[initialId]
+      return next
+    })
+  }, [activeConversationId])
+
+  const viewedConversationId = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    viewedConversationId.current = activeWorkspace === 'chat' ? activeConversation?.id ?? null : null
+  }, [activeWorkspace, activeConversation?.id])
+
+  const restoreConversationDraft = (sourceId: string, destinationId: string, submitted: string) => {
+    setConversationDrafts((previous) => {
+      const next = { ...previous }
+      const draft = previous[sourceId] || submitted
+      delete next[sourceId]
+      next[destinationId] = draft
+      return next
+    })
+  }
+
   useEffect(() => {
     if (typeof window === 'undefined') {
       return
@@ -573,8 +603,9 @@ function AppContent() {
       return
     }
 
-    startConversationForScope(knowledgeBaseId, documentId)
+    const conversation = startConversationForScope(knowledgeBaseId, documentId)
     showToast('info', '已按新的知识库范围创建会话。')
+    return conversation.id
   }
 
   const handleCreateConversation = () => {
@@ -1471,18 +1502,29 @@ function AppContent() {
     return debugKnowledgeBaseRetrieval(knowledgeBaseId, query, documentId, searchMode)
   }
 
-  const handleSendMessage = async (content: string) => {
+  const handleSendMessage = async (content: string, fromComposer: boolean) => {
     if (!activeConversation) {
-      return false
+      return
+    }
+
+    const conversationId = activeConversation.id
+    if (fromComposer) {
+      setConversationDrafts((previous) => {
+        if (previous[conversationId]?.trim() !== content) return previous
+        const next = { ...previous }
+        delete next[conversationId]
+        return next
+      })
     }
 
     if (activeConversation.scopeVersion < 1) {
-      startConversationForScope(
+      const next = startConversationForScope(
         selectedKnowledgeBaseId ?? activeConversation.knowledgeBaseId,
         selectedDocumentId ?? activeConversation.documentId,
       )
+      restoreConversationDraft(activeConversation.id, next.id, content)
       showToast('info', '该历史会话仅供查看，已按当前知识库创建新会话。')
-      return false
+      return
     }
 
     const selectedScope = {
@@ -1497,30 +1539,32 @@ function AppContent() {
         ? inferKnowledgeScope(selectedScope.knowledgeBaseId, selectedScope.documentId)
         : activeConversation.knowledgeScope,
     )) {
-      activateConversationScope(selectedScope.knowledgeBaseId, selectedScope.documentId)
-      return false
+      const nextId = activateConversationScope(selectedScope.knowledgeBaseId, selectedScope.documentId)
+      restoreConversationDraft(activeConversation.id, nextId ?? activeConversation.id, content)
+      return
     }
 
     if (isOllamaSingleFlightMode && streamingConversationId) {
+      restoreConversationDraft(activeConversation.id, activeConversation.id, content)
       showToast(
         'warning',
         `当前模型正在处理会话「${generatingConversationTitle}」，请等待完成。`,
       )
-      return false
+      return
     }
 
     if (!backendReady) {
       const isReady = await waitForBackendReady(20, 1000)
       if (!isReady) {
+        restoreConversationDraft(activeConversation.id, activeConversation.id, content)
         window.alert('后端服务正在启动或尚未就绪，请稍后再发送问题。')
-        return false
+        return
       }
     }
 
     const streamAbortController = new AbortController()
     chatAbortControllerRef.current = streamAbortController
 
-    const conversationId = activeConversation.id
     const requestId = createId()
     activeChatRequestRef.current = { requestId, conversationId }
     const timestamp = new Date().toISOString()
@@ -1878,7 +1922,6 @@ function AppContent() {
       }),
     )
 
-    let inputConsumed = true
     try {
       await requestWithFallback()
     } catch (error) {
@@ -1887,9 +1930,8 @@ function AppContent() {
         void waitForBackendReady(8, 1500)
       }
       const scopeConflict = error instanceof ConversationScopeConflictError
-      inputConsumed = !scopeConflict
-      if (isCurrentRequestActive()) {
-        const safeConversation = scopeConflict
+      if (scopeConflict || isCurrentRequestActive()) {
+        const safeConversation = scopeConflict && isCurrentRequestActive() && viewedConversationId.current === conversationId
           ? createEmptyConversation(selectedScope.knowledgeBaseId, selectedScope.documentId)
           : null
         setConversations((prev) => {
@@ -1904,6 +1946,9 @@ function AppContent() {
           })
           return safeConversation ? [safeConversation, ...updated] : updated
         })
+        if (scopeConflict) {
+          restoreConversationDraft(conversationId, safeConversation?.id ?? conversationId, content)
+        }
         if (safeConversation) {
           setActiveConversationId(safeConversation.id)
           showToast('info', '知识库范围已更新，已切换到新会话。')
@@ -1922,7 +1967,6 @@ function AppContent() {
         )
       }
     }
-    return inputConsumed
   }
 
   const handleSaveSettings = async (nextConfig: AppConfig, nextThinkModel: string) => {
@@ -1996,6 +2040,8 @@ function AppContent() {
             generatingConversationTitle={generatingConversationTitle}
             enforceSingleFlight={isOllamaSingleFlightMode}
             onChatModeChange={setChatMode}
+            inputValue={conversationDrafts[activeConversation.id] ?? ''}
+            onInputChange={(value) => setConversationDrafts((previous) => ({ ...previous, [activeConversation.id]: value }))}
             onSendMessage={handleSendMessage}
             onClearConversation={handleClearConversation}
             onEditMessage={handleEditMessage}

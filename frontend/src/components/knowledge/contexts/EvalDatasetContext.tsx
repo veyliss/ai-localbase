@@ -86,6 +86,8 @@ export const useEvalDataset = () => {
 
 interface EvalDatasetProviderProps {
   children: ReactNode
+  knowledgeBaseId: string | null
+  documentId: string | null
   onAddEvalDatasetCandidate: (
     knowledgeBaseId: string,
     documentId: string | null,
@@ -93,18 +95,59 @@ interface EvalDatasetProviderProps {
   ) => Promise<EvalDatasetSummary>
 }
 
+interface EvalHistory<T> {
+  items: T[]
+  loading: boolean
+  error: string
+}
+
+const emptyHistory = { items: [], loading: false, error: '' }
+
+function useEvalHistory<T>(fetchHistory: (id: string) => Promise<{ items?: T[] }>) {
+  const [history, setHistory] = useState<Record<string, EvalHistory<T>>>({})
+  const requests = useRef(new Map<string, number>())
+
+  const update = useCallback((id: string, change: (entry: EvalHistory<T>) => EvalHistory<T>) => {
+    setHistory((previous) => ({ ...previous, [id]: change(previous[id] ?? emptyHistory) }))
+  }, [])
+
+  const load = useCallback(async (id: string) => {
+    const request = (requests.current.get(id) ?? 0) + 1
+    requests.current.set(id, request)
+    update(id, (entry) => ({ ...entry, loading: true, error: '' }))
+
+    try {
+      const response = await fetchHistory(id)
+      if (requests.current.get(id) === request) {
+        update(id, () => ({ items: response.items ?? [], loading: false, error: '' }))
+      }
+    } catch (error) {
+      if (requests.current.get(id) === request) {
+        update(id, (entry) => ({ ...entry, error: error instanceof Error ? error.message : '加载失败', loading: false }))
+      }
+    }
+  }, [fetchHistory, update])
+
+  return { history, load, update }
+}
+
+const emptyCandidateSave = { saving: false, message: '', error: false }
+const candidateSaveScope = (knowledgeBaseId: string, documentId: string | null) => (
+  JSON.stringify([knowledgeBaseId, documentId || null])
+)
+
 export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({
   children,
+  knowledgeBaseId,
+  documentId,
   onAddEvalDatasetCandidate,
 }) => {
   // Generate Dataset
   const [generatingKnowledgeBaseId, setGeneratingKnowledgeBaseId] = useState<string | null>(null)
 
   // Dataset List
-  const [evalDatasetSummaries, setEvalDatasetSummaries] = useState<EvalDatasetSummary[]>([])
-  const [evalDatasetHistoryLoading, setEvalDatasetHistoryLoading] = useState(false)
-  const [evalDatasetHistoryError, setEvalDatasetHistoryError] = useState('')
-  const evalDatasetLoadSeqRef = useRef(0)
+  const { history: datasetHistory, load: loadEvalDatasets, update: updateDatasetHistory } = useEvalHistory(listEvalDatasets)
+  const datasets = (knowledgeBaseId && datasetHistory[knowledgeBaseId]) || emptyHistory
 
   // Current Dataset
   const [evalDataset, setEvalDataset] = useState<EvalDatasetDetail | null>(null)
@@ -115,15 +158,12 @@ export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({
   const [deletingEvalDatasetId, setDeletingEvalDatasetId] = useState<string | null>(null)
 
   // Eval Runs
-  const [evalRunSummaries, setEvalRunSummaries] = useState<EvalRunSummary[]>([])
-  const [evalRunHistoryLoading, setEvalRunHistoryLoading] = useState(false)
-  const [evalRunHistoryError, setEvalRunHistoryError] = useState('')
-  const evalRunLoadSeqRef = useRef(0)
+  const { history: runHistory, load: loadEvalRuns } = useEvalHistory(listEvalRuns)
+  const runs = (knowledgeBaseId && runHistory[knowledgeBaseId]) || emptyHistory
 
   // Eval Candidate
-  const [savingEvalCandidate, setSavingEvalCandidate] = useState(false)
-  const [evalCandidateSaveMessage, setEvalCandidateSaveMessage] = useState('')
-  const [evalCandidateSaveError, setEvalCandidateSaveError] = useState(false)
+  const [candidateSaves, setCandidateSaves] = useState<Record<string, typeof emptyCandidateSave>>({})
+  const candidateSave = (knowledgeBaseId && candidateSaves[candidateSaveScope(knowledgeBaseId, documentId)]) || emptyCandidateSave
 
   // Generate Dataset
   const generateEvalDataset = useCallback(async (knowledgeBaseId: string) => {
@@ -133,29 +173,6 @@ export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({
       return result
     } finally {
       setGeneratingKnowledgeBaseId(null)
-    }
-  }, [])
-
-  // Load Dataset List
-  const loadEvalDatasets = useCallback(async (knowledgeBaseId: string) => {
-    const currentSeq = ++evalDatasetLoadSeqRef.current
-    setEvalDatasetHistoryLoading(true)
-    setEvalDatasetHistoryError('')
-
-    try {
-      const response = await listEvalDatasets(knowledgeBaseId)
-
-      if (currentSeq === evalDatasetLoadSeqRef.current) {
-        setEvalDatasetSummaries(response.items ?? [])
-      }
-    } catch (err) {
-      if (currentSeq === evalDatasetLoadSeqRef.current) {
-        setEvalDatasetHistoryError(err instanceof Error ? err.message : '加载失败')
-      }
-    } finally {
-      if (currentSeq === evalDatasetLoadSeqRef.current) {
-        setEvalDatasetHistoryLoading(false)
-      }
     }
   }, [])
 
@@ -193,8 +210,12 @@ export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({
     try {
       await apiDeleteEvalDataset(datasetId)
 
-      // Remove from list
-      setEvalDatasetSummaries(prev => prev.filter(s => s.id !== datasetId))
+      if (knowledgeBaseId) {
+        updateDatasetHistory(knowledgeBaseId, (entry) => ({
+          ...entry,
+          items: entry.items.filter((dataset) => dataset.id !== datasetId),
+        }))
+      }
 
       // Close if currently open
       if (evalDataset?.id === datasetId) {
@@ -203,7 +224,7 @@ export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({
     } finally {
       setDeletingEvalDatasetId(null)
     }
-  }, [evalDataset, closeEvalDataset])
+  }, [evalDataset, closeEvalDataset, knowledgeBaseId, updateDatasetHistory])
 
   // Update Dataset Item
   const updateDatasetItem = useCallback(async (
@@ -245,29 +266,6 @@ export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({
     return result
   }, [evalDataset])
 
-  // Load Eval Runs
-  const loadEvalRuns = useCallback(async (knowledgeBaseId: string) => {
-    const currentSeq = ++evalRunLoadSeqRef.current
-    setEvalRunHistoryLoading(true)
-    setEvalRunHistoryError('')
-
-    try {
-      const response = await listEvalRuns(knowledgeBaseId)
-
-      if (currentSeq === evalRunLoadSeqRef.current) {
-        setEvalRunSummaries(response.items ?? [])
-      }
-    } catch (err) {
-      if (currentSeq === evalRunLoadSeqRef.current) {
-        setEvalRunHistoryError(err instanceof Error ? err.message : '加载失败')
-      }
-    } finally {
-      if (currentSeq === evalRunLoadSeqRef.current) {
-        setEvalRunHistoryLoading(false)
-      }
-    }
-  }, [])
-
   // Run Eval Dataset
   const runEvalDataset = useCallback(async (
     datasetId: string,
@@ -282,19 +280,19 @@ export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({
     documentId: string | null,
     item: EvalGroundTruthCase,
   ) => {
-    setSavingEvalCandidate(true)
-    setEvalCandidateSaveMessage('')
-    setEvalCandidateSaveError(false)
+    const scope = candidateSaveScope(knowledgeBaseId, documentId)
+    setCandidateSaves((previous) => ({ ...previous, [scope]: { ...emptyCandidateSave, saving: true } }))
 
     try {
       await onAddEvalDatasetCandidate(knowledgeBaseId, documentId, item)
-      setEvalCandidateSaveMessage('已保存到待审核评测集')
+      setCandidateSaves((previous) => ({
+        ...previous, [scope]: { ...emptyCandidateSave, message: '已保存到待审核评测集' },
+      }))
       void loadEvalDatasets(knowledgeBaseId)
     } catch (err) {
-      setEvalCandidateSaveMessage(err instanceof Error ? err.message : '保存失败')
-      setEvalCandidateSaveError(true)
-    } finally {
-      setSavingEvalCandidate(false)
+      setCandidateSaves((previous) => ({
+        ...previous, [scope]: { saving: false, message: err instanceof Error ? err.message : '保存失败', error: true },
+      }))
     }
   }, [loadEvalDatasets, onAddEvalDatasetCandidate])
 
@@ -304,9 +302,9 @@ export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({
       generatingKnowledgeBaseId,
       generateEvalDataset,
 
-      evalDatasetSummaries,
-      evalDatasetHistoryLoading,
-      evalDatasetHistoryError,
+      evalDatasetSummaries: datasets.items,
+      evalDatasetHistoryLoading: datasets.loading,
+      evalDatasetHistoryError: datasets.error,
       loadEvalDatasets,
 
       evalDataset,
@@ -320,23 +318,21 @@ export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({
       updateDatasetItem,
       deleteDatasetItem,
 
-      evalRunSummaries,
-      evalRunHistoryLoading,
-      evalRunHistoryError,
+      evalRunSummaries: runs.items,
+      evalRunHistoryLoading: runs.loading,
+      evalRunHistoryError: runs.error,
       loadEvalRuns,
       runEvalDataset,
 
-      savingEvalCandidate,
-      evalCandidateSaveMessage,
-      evalCandidateSaveError,
+      savingEvalCandidate: candidateSave.saving,
+      evalCandidateSaveMessage: candidateSave.message,
+      evalCandidateSaveError: candidateSave.error,
       saveEvalCandidate,
     }),
     [
       generatingKnowledgeBaseId,
       generateEvalDataset,
-      evalDatasetSummaries,
-      evalDatasetHistoryLoading,
-      evalDatasetHistoryError,
+      datasets,
       loadEvalDatasets,
       evalDataset,
       evalDatasetScopeName,
@@ -347,14 +343,10 @@ export const EvalDatasetProvider: React.FC<EvalDatasetProviderProps> = ({
       deleteEvalDataset,
       updateDatasetItem,
       deleteDatasetItem,
-      evalRunSummaries,
-      evalRunHistoryLoading,
-      evalRunHistoryError,
+      runs,
       loadEvalRuns,
       runEvalDataset,
-      savingEvalCandidate,
-      evalCandidateSaveMessage,
-      evalCandidateSaveError,
+      candidateSave,
       saveEvalCandidate,
     ]
   )

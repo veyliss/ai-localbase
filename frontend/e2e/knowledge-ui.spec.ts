@@ -233,6 +233,126 @@ test.describe('检索评测趋势可比性', () => {
 })
 
 test.describe('隔离知识库工作区回归', () => {
+  for (const saveSucceeds of [true, false]) {
+    test(`候选保存${saveSucceeds ? '成功' : '失败'}后保留当前知识库的评估集`, async ({ page }) => {
+      const unexpectedRequests = await installKnowledgeApiMocks(page)
+      const firstDataset = { id: 'review-a', name: '资料库 A 待审核', count: 1, documentCount: 1, createdAt: timestamp }
+      const secondDataset = { id: 'review-b', name: '资料库 B 评估集', count: 1, documentCount: 1, createdAt: timestamp }
+      const candidate = {
+        id: 'synthetic-candidate', question: '合成问题', answer: '', answer_snippets: [], source_documents: [],
+        answer_type: 'fact', difficulty: 'easy',
+      }
+      let candidateSaved = false
+      let finishSave = () => {}
+      const saveMayFinish = new Promise<void>((resolve) => { finishSave = resolve })
+      await page.route('**/api/eval/datasets?knowledgeBaseId=*', (route) => {
+        const id = new URL(route.request().url()).searchParams.get('knowledgeBaseId')
+        const items = id === 'kb-beta' ? [secondDataset] : candidateSaved ? [firstDataset] : []
+        return respondJson(route, { items })
+      })
+      await page.route('**/api/eval/datasets/review-candidates', async (route) => {
+        expect(route.request().postDataJSON()).toMatchObject({ knowledgeBaseId: 'kb-alpha', item: { id: candidate.id } })
+        await saveMayFinish
+        candidateSaved = saveSucceeds
+        if (saveSucceeds) {
+          await respondJson(route, { dataset: firstDataset, item: candidate, created: true })
+        } else {
+          await route.fulfill({ status: 500, json: { error: '资料库 A 保存失败' } })
+        }
+      })
+      await page.route('**/api/knowledge-bases/*/retrieval/debug', (route) => respondJson(route, {
+        knowledgeBaseId: new URL(route.request().url()).pathname.split('/')[3],
+        query: '合成问题', searchMode: 'dense', rerankStrategy: 'keyword', elapsedMs: 4, count: 0,
+        lowConfidence: true, confidence: { status: 'low', summary: '合成低置信度', topScore: 0, averageScore: 0, evidenceCoverage: 0 },
+        evidenceGateInputCount: 0, evidenceGateOutputCount: 0, evidenceGateDroppedCount: 0,
+        contextPreview: '', sources: [], items: [], evalCandidate: candidate,
+      }))
+
+      try {
+        await page.goto('/')
+        await page.locator('.app-rail-nav').getByRole('button', { name: '知识库' }).click()
+        const retrievalTab = page.getByRole('tab', { name: '检索测试' })
+        const evaluationTab = page.getByRole('tab', { name: '质量评估' })
+        const addCandidate = page.getByRole('button', { name: '加入待审核' })
+        await retrievalTab.click()
+        await page.getByRole('textbox', { name: '检索测试问题' }).fill('合成问题')
+        await page.getByRole('button', { name: '运行检索' }).click()
+        const postStarted = page.waitForRequest('**/api/eval/datasets/review-candidates')
+        await addCandidate.click()
+        await postStarted
+
+        await page.locator('.kb-rail-item').filter({ hasText: '资料库 B' }).click()
+        await evaluationTab.click()
+        const openSecondDataset = page.getByRole('button', { name: `查看评估集 ${secondDataset.name}`, exact: true })
+        await expect(openSecondDataset).toBeVisible()
+        await retrievalTab.click()
+        await page.getByRole('button', { name: '运行检索' }).click()
+        await expect(addCandidate).toBeEnabled()
+
+        const completion = page.waitForResponse(saveSucceeds
+          ? '**/api/eval/datasets?knowledgeBaseId=kb-alpha'
+          : '**/api/eval/datasets/review-candidates')
+        finishSave()
+        await (await completion).finished()
+        await expect(page.getByText('已保存到待审核评测集', { exact: true })).toHaveCount(0)
+        await expect(page.getByText('资料库 A 保存失败', { exact: true })).toHaveCount(0)
+        await evaluationTab.click()
+        await expect(openSecondDataset).toBeVisible()
+        await expect(page.getByRole('button', { name: `查看评估集 ${firstDataset.name}`, exact: true })).toHaveCount(0)
+
+        await page.locator('.kb-rail-item').filter({ hasText: '资料库 A' }).click()
+        if (saveSucceeds) {
+          await expect(page.getByRole('button', { name: `查看评估集 ${firstDataset.name}`, exact: true })).toBeVisible()
+        }
+        expect(unexpectedRequests).toEqual([])
+      } finally {
+        finishSave()
+      }
+    })
+  }
+
+  test('同一知识库较晚发起的评估集请求保留最新结果', async ({ page }) => {
+    await installKnowledgeApiMocks(page)
+    const firstSnapshot = { id: 'old-a', name: '较早的评估集', count: 1, documentCount: 1, createdAt: timestamp }
+    const secondSnapshot = { ...firstSnapshot, id: 'new-a', name: '当前的评估集' }
+    const firstList = '**/api/eval/datasets?knowledgeBaseId=kb-alpha'
+    let finishFirstList = () => {}
+    const firstListMayFinish = new Promise<void>((resolve) => { finishFirstList = resolve })
+    let requested = 0
+    await page.route(firstList, async (route) => {
+      requested += 1
+      if (requested === 1) {
+        await firstListMayFinish
+        await respondJson(route, { items: [firstSnapshot] })
+      } else {
+        await respondJson(route, { items: [secondSnapshot] })
+      }
+    })
+
+    try {
+      await page.goto('/')
+      const started = page.waitForRequest(firstList)
+      await page.locator('.app-rail-nav').getByRole('button', { name: '知识库' }).click()
+      await started
+      await page.locator('.kb-rail-item').filter({ hasText: '资料库 B' }).click()
+      await page.locator('.kb-rail-item').filter({ hasText: '资料库 A' }).click()
+      const evaluationTab = page.getByRole('tab', { name: '质量评估' })
+      await evaluationTab.click()
+      const current = page.getByRole('button', { name: `查看评估集 ${secondSnapshot.name}`, exact: true })
+      await expect(current).toBeVisible()
+
+      const completed = page.waitForResponse(firstList)
+      finishFirstList()
+      await (await completed).finished()
+      await page.getByRole('tab', { name: '文档', exact: true }).click()
+      await evaluationTab.click()
+      await expect(current).toBeVisible()
+      await expect(page.getByRole('button', { name: `查看评估集 ${firstSnapshot.name}`, exact: true })).toHaveCount(0)
+    } finally {
+      finishFirstList()
+    }
+  })
+
   test('上传目录菜单会打开带目录选择属性的文件选择器', async ({ page }) => {
     const unexpectedRequests = await installKnowledgeApiMocks(page)
     await page.goto('/')

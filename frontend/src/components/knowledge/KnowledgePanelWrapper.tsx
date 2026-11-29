@@ -87,7 +87,11 @@ const KnowledgePanelWrapper: React.FC<KnowledgePanelWrapperProps> = (props) => {
       initialCollapsed={props.collapsedKnowledgeBases}
     >
       <DocumentProvider onReindexDocument={props.onReindexDocument}>
-        <EvalDatasetProvider onAddEvalDatasetCandidate={props.onAddEvalDatasetCandidate}>
+        <EvalDatasetProvider
+          knowledgeBaseId={props.selectedKnowledgeBaseId ?? props.knowledgeBases[0]?.id ?? null}
+          documentId={props.selectedDocumentId}
+          onAddEvalDatasetCandidate={props.onAddEvalDatasetCandidate}
+        >
           <HealthProvider>
             <KnowledgePanel {...props} />
           </HealthProvider>

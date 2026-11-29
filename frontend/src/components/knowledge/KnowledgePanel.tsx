@@ -162,6 +162,7 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
       documentNeedsAttention(document, healthByDocumentId.get(document.id))
     )).length
   }, [healthContext.healthByKnowledgeBase, selectedKnowledgeBase])
+  const attentionActive = attentionOnly && attentionCount > 0
 
   useEffect(() => {
     if (open && !selectedKnowledgeBaseId && selectedKnowledgeBase) {
@@ -175,7 +176,11 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
 
   useEffect(() => {
     setAttentionOnly(false)
-  }, [selectedKnowledgeBaseId])
+  }, [activeKnowledgeBaseId])
+
+  useEffect(() => {
+    if (attentionCount === 0) setAttentionOnly(false)
+  }, [attentionCount])
 
   useEffect(() => {
     if (!open || !activeKnowledgeBaseId) return
@@ -447,7 +452,7 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
                 {selectedKnowledgeBase && activeKnowledgeBaseId ? (
                   <>
                     <WorkspaceStatusBand
-                      attentionActive={attentionOnly}
+                      attentionActive={attentionActive}
                       attentionCount={attentionCount}
                       health={activeHealth}
                       knowledgeBase={selectedKnowledgeBase}
@@ -501,7 +506,7 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
                       retrievalDebugError={healthContext.retrievalDebugError}
                       retrievalDebugKnowledgeBaseId={healthContext.retrievalDebugKnowledgeBaseId}
                       generatingEvalDataset={evalContext.generatingKnowledgeBaseId === activeKnowledgeBaseId}
-                      attentionOnly={attentionOnly}
+                      attentionOnly={attentionActive}
                       onToggleUploadTaskDetails={() => setShowUploadTaskDetails(prev => !prev)}
                       onToggleFailedItems={() => setShowFailedItems(prev => !prev)}
                       onToggleSkippedItems={() => setShowSkippedItems(prev => !prev)}

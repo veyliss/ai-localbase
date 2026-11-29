@@ -57,6 +57,26 @@ const installChatMocks = async (page: Page, messageCount: number, failSecondSend
   return { conversation, requests }
 }
 
+interface ScopeRequest {
+  conversationId: string
+  knowledgeBaseId: string
+  documentId: string
+  knowledgeScope: string
+}
+
+const installSuccessfulChatRequests = async (page: Page) => {
+  const requests: ScopeRequest[] = []
+  await page.route(/\/v1\/chat\/completions(?:\/stream)?$/, (route) => {
+    const { conversationId, knowledgeBaseId, documentId, knowledgeScope } = route.request().postDataJSON() as ScopeRequest
+    requests.push({ conversationId, knowledgeBaseId, documentId, knowledgeScope })
+    if (route.request().url().endsWith('/stream')) {
+      return route.fulfill({ contentType: 'text/event-stream', body: 'event: done\ndata: {"content":"收到测试问题"}\n\n' })
+    }
+    return route.fulfill({ json: { choices: [{ message: { role: 'assistant', content: '收到测试问题' } }] } })
+  })
+  return requests
+}
+
 test.describe('聊天工作区回归', () => {
   test('迟到的历史详情不会切换到已删除的会话', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
@@ -184,6 +204,96 @@ test.describe('聊天工作区回归', () => {
     await page.setViewportSize({ width: 390, height: 844 })
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await expect(input).toHaveValue('跨断点后的草稿')
+  })
+
+  test('聊天范围选择区分整库、文档和普通聊天，取消时保留草稿', async ({ page }) => {
+    await installChatMocks(page, 0)
+    await page.route('**/api/conversations', (route) => route.fulfill({ json: { items: [] } }))
+    await page.route('**/api/knowledge-bases', (route) => route.fulfill({ json: { items: [{
+      id: 'kb-test',
+      name: '合成知识库',
+      createdAt: timestamp,
+      documents: [{ id: 'doc-test', name: '合成文档.md', status: 'indexed', uploadedAt: timestamp }],
+    }] } }))
+    const requests = await installSuccessfulChatRequests(page)
+    await page.goto('/')
+    const input = page.getByPlaceholder('输入您的问题', { exact: false })
+    const trigger = page.getByRole('button', { name: /^选择检索范围，当前：/ })
+    const picker = page.getByRole('dialog', { name: '选择检索范围' })
+    const sendQuestion = async (question: string) => {
+      await input.fill(question)
+      await input.press('Enter')
+      await expect(page.getByText('收到测试问题', { exact: true })).toBeVisible()
+    }
+
+    await expect(trigger).toHaveAccessibleName(/合成知识库/)
+    await trigger.click()
+    await picker.getByRole('radio', { name: '普通聊天' }).check()
+    await picker.getByRole('button', { name: '应用范围' }).click()
+    await expect(trigger).toHaveAccessibleName(/普通聊天/)
+    await trigger.click()
+    await expect(picker.getByRole('radio', { name: '普通聊天' })).toBeChecked()
+    await picker.getByRole('radio', { name: '整个知识库' }).check()
+    await picker.getByRole('combobox', { name: '知识库', exact: true }).selectOption('kb-test')
+    await picker.getByRole('button', { name: '应用范围' }).click()
+    await expect(trigger).toHaveAccessibleName(/合成知识库/)
+
+    await input.fill('整库问题')
+    await trigger.click()
+    await expect(picker.getByRole('radio', { name: '整个知识库' })).toBeChecked()
+    await picker.getByRole('radio', { name: '单个文档' }).check()
+    await picker.getByRole('combobox', { name: '文档', exact: true }).selectOption('doc-test')
+    await picker.getByRole('button', { name: '取消' }).click()
+    await expect(input).toHaveValue('整库问题')
+    await expect(trigger).toHaveAccessibleName(/合成知识库/)
+    await sendQuestion('整库问题')
+
+    await trigger.click()
+    await picker.getByRole('radio', { name: '单个文档' }).check()
+    await picker.getByRole('combobox', { name: '文档', exact: true }).selectOption('doc-test')
+    await picker.getByRole('button', { name: '在新会话中使用' }).click()
+    await expect(trigger).toHaveAccessibleName(/合成文档\.md/)
+    await sendQuestion('文档问题')
+
+    await trigger.click()
+    await expect(picker.getByRole('radio', { name: '单个文档' })).toBeChecked()
+    await picker.getByRole('radio', { name: '普通聊天' }).check()
+    await picker.getByRole('button', { name: '在新会话中使用' }).click()
+    await expect(trigger).toHaveAccessibleName(/普通聊天/)
+    await sendQuestion('普通问题')
+
+    expect(requests.map(({ knowledgeScope, knowledgeBaseId, documentId }) => [knowledgeScope, knowledgeBaseId, documentId])).toEqual([
+      ['selected', 'kb-test', ''],
+      ['selected', 'kb-test', 'doc-test'],
+      ['none', '', ''],
+    ])
+    expect(new Set(requests.map(({ conversationId }) => conversationId)).size).toBe(3)
+  })
+
+  test('历史全库会话取消范围选择后保留全部知识库语义', async ({ page }) => {
+    const { conversation } = await installChatMocks(page, 1)
+    const allKnowledge = { ...conversation, knowledgeBaseId: '', knowledgeScope: 'all' }
+    await page.route('**/api/conversations', (route) => route.fulfill({ json: { items: [allKnowledge] } }))
+    await page.route('**/api/conversations/original-conversation', (route) => route.fulfill({ json: {
+      ...allKnowledge,
+      messages: [{ id: 'old-message', role: 'assistant', content: '历史全库回答', createdAt: timestamp }],
+    } }))
+    const requests = await installSuccessfulChatRequests(page)
+    await page.goto('/')
+    await expect(page.getByText('历史全库回答')).toBeVisible()
+    const trigger = page.getByRole('button', { name: /^选择检索范围，当前：/ })
+    await expect(trigger).toHaveAccessibleName(/全部知识库/)
+    await trigger.click()
+    const picker = page.getByRole('dialog', { name: '选择检索范围' })
+    await expect(picker.getByText('当前范围为全部知识库。')).toBeVisible()
+    await expect(picker.getByRole('radio', { name: '普通聊天' })).not.toBeChecked()
+    await picker.getByRole('button', { name: '取消' }).click()
+    await expect(trigger).toHaveAccessibleName(/全部知识库/)
+    const input = page.getByPlaceholder('输入您的问题', { exact: false })
+    await input.fill('继续全库检索')
+    await input.press('Enter')
+    await expect(page.getByText('收到测试问题', { exact: true })).toBeVisible()
+    expect(requests).toEqual([{ conversationId: conversation.id, knowledgeScope: 'all', knowledgeBaseId: '', documentId: '' }])
   })
 
   for (const messageCount of [0, 1, 3]) {

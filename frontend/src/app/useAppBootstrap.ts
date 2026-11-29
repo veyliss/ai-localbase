@@ -24,6 +24,7 @@ interface UseAppBootstrapOptions {
 export interface AppBootstrapState {
   authCheckDone: boolean
   authRequired: boolean
+  initialDataLoaded: boolean
   backendReady: boolean
   backendWarmupRequired: boolean
   setBackendReady: Dispatch<SetStateAction<boolean>>
@@ -47,6 +48,7 @@ export const useAppBootstrap = ({
 }: UseAppBootstrapOptions): AppBootstrapState => {
   const [authCheckDone, setAuthCheckDone] = useState(false)
   const [authRequired, setAuthRequired] = useState(false)
+  const [initialDataLoaded, setInitialDataLoaded] = useState(false)
   const [backendReady, setBackendReady] = useState(false)
   const [backendWarmupRequired, setBackendWarmupRequired] = useState(true)
 
@@ -126,6 +128,7 @@ export const useAppBootstrap = ({
   }, [isAuthenticated, logout])
 
   useEffect(() => {
+    setInitialDataLoaded(false)
     if (!authCheckDone || (authRequired && !isAuthenticated)) {
       return
     }
@@ -180,7 +183,7 @@ export const useAppBootstrap = ({
               setConversations([safeConversation, firstConversation, ...restConversations])
               setActiveConversationId(safeConversation.id)
               setSelectedKnowledgeBaseId(safeConversation.knowledgeBaseId || null)
-              setSelectedDocumentId(null)
+              setSelectedDocumentId(safeConversation.documentId || null)
             } else {
               setConversations([firstConversation, ...restConversations])
               setActiveConversationId(firstConversation.id)
@@ -197,6 +200,7 @@ export const useAppBootstrap = ({
           }
 
           setBackendReady(true)
+          setInitialDataLoaded(true)
           return
         } catch (error) {
           if (canceled) {
@@ -231,6 +235,7 @@ export const useAppBootstrap = ({
   return {
     authCheckDone,
     authRequired,
+    initialDataLoaded,
     backendReady,
     backendWarmupRequired,
     setBackendReady,

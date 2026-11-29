@@ -13,8 +13,8 @@ interface DocumentListProps {
   documentDetailLoadingId: string | null
   reindexingDocumentId: string | null
   attentionOnly: boolean
-  onSelectDocument: (documentId: string | null) => void
   onOpenDocumentDetail: (documentId: string) => void
+  onAskDocument: (documentId: string) => void
   onReindexDocument: (documentId: string) => void
   onRemoveDocument: (documentId: string) => void
 }
@@ -48,8 +48,8 @@ const DocumentList: React.FC<DocumentListProps> = ({
   documentDetailLoadingId,
   reindexingDocumentId,
   attentionOnly,
-  onSelectDocument,
   onOpenDocumentDetail,
+  onAskDocument,
   onReindexDocument,
   onRemoveDocument,
 }) => {
@@ -177,6 +177,11 @@ const DocumentList: React.FC<DocumentListProps> = ({
 
   const allSelected = pageDocuments.length > 0 && pageDocuments.every((document) => selectedIds.has(document.id))
 
+  const closeActionMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.currentTarget.closest('[data-document-actions]')?.querySelector<HTMLButtonElement>('.kb-doc-more')?.focus()
+    setActionMenuId(null)
+  }
+
   return (
     <section className="kb-docs-panel">
       <div className="kb-document-controls">
@@ -186,7 +191,7 @@ const DocumentList: React.FC<DocumentListProps> = ({
             aria-label="搜索文档"
             className="kb-docs-search"
             onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="搜索文档名称或内容"
+            placeholder="搜索文档名称或摘要"
             type="search"
             value={searchQuery}
           />
@@ -286,8 +291,10 @@ const DocumentList: React.FC<DocumentListProps> = ({
               </span>
 
               <button
+                aria-busy={documentDetailLoadingId === document.id}
+                aria-disabled={documentDetailLoadingId === document.id}
                 className="kb-doc-main"
-                onClick={() => onSelectDocument(document.id)}
+                onClick={() => onOpenDocumentDetail(document.id)}
                 title={document.name}
                 type="button"
               >
@@ -363,8 +370,8 @@ const DocumentList: React.FC<DocumentListProps> = ({
                       <>
                         <button
                           disabled={documentDetailLoadingId === document.id}
-                          onClick={() => {
-                            setActionMenuId(null)
+                          onClick={(event) => {
+                            closeActionMenu(event)
                             onOpenDocumentDetail(document.id)
                           }}
                           role="menuitem"
@@ -372,6 +379,17 @@ const DocumentList: React.FC<DocumentListProps> = ({
                         >
                           <AppIcon name="eye" size={16} />
                           <span>{documentDetailLoadingId === document.id ? '加载中' : '查看详情'}</span>
+                        </button>
+                        <button
+                          onClick={(event) => {
+                            closeActionMenu(event)
+                            onAskDocument(document.id)
+                          }}
+                          role="menuitem"
+                          type="button"
+                        >
+                          <AppIcon name="message" size={16} />
+                          <span>用此文档问答</span>
                         </button>
                         <button
                           disabled={reindexingDocumentId === document.id}

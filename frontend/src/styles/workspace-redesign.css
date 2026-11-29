@@ -522,10 +522,6 @@ body,
   color: var(--color-primary);
 }
 
-.chat-context-separator {
-  color: var(--border-color-hover);
-}
-
 .chat-topbar-right {
   display: flex;
   min-width: 0;
@@ -6931,7 +6927,7 @@ body,
   background: var(--text-tertiary);
 }
 
-/* --- 顶栏上传入口 --- */
+/* --- 文档工具栏上传入口 --- */
 .knowledge-workspace-page .kb-upload {
   position: relative;
   flex: 0 0 auto;
@@ -7133,7 +7129,15 @@ body,
 }
 
 .knowledge-workspace-page .kb-workspace-primary-nav {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   margin-top: 12px;
+}
+
+.knowledge-workspace-page .kb-workspace-primary-nav .kb-workspace-view-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 /* --- 文档列表表格化 --- */
@@ -7325,8 +7329,92 @@ body,
 }
 
 @media (max-width: 640px) {
-  .knowledge-workspace-page .kb-status-band .kb-document-scope-label {
+  .knowledge-workspace-page .kb-topbar {
+    min-height: 52px;
+  }
+
+  .knowledge-workspace-page .kb-workspace {
+    padding: 10px 12px 22px;
+  }
+
+  .knowledge-workspace-page .kb-status-band {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "metrics actions" "scope attention";
+    gap: 6px 8px;
+    padding: 0;
+  }
+
+  .knowledge-workspace-page .kb-band-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+
+  .knowledge-workspace-page .kb-band-facts {
+    grid-area: metrics;
+    gap: 8px;
+  }
+
+  .knowledge-workspace-page .kb-band-trailing {
+    grid-area: actions;
+    justify-self: end;
+  }
+
+  .knowledge-workspace-page .kb-band-trailing .workspace-page-back {
     display: none;
+  }
+
+  .knowledge-workspace-page .kb-band-attention {
+    grid-area: attention;
+    justify-self: end;
+  }
+
+  .knowledge-workspace-page .kb-status-band .kb-document-scope-picker {
+    grid-area: scope;
+    min-width: 0;
+  }
+
+  .knowledge-workspace-page .kb-status-band .kb-document-scope-trigger {
+    width: auto;
+    min-width: 0;
+    min-height: 34px;
+  }
+
+  .knowledge-workspace-page .kb-workspace-primary-nav {
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .knowledge-workspace-page .kb-workspace-primary-nav .kb-workspace-view-tabs {
+    gap: 10px;
+  }
+
+  .knowledge-workspace-page .kb-workspace-primary-nav .kb-upload-trigger {
+    gap: 4px;
+    padding-inline: 7px;
+  }
+
+  .knowledge-workspace-page .kb-document-controls {
+    gap: 6px 10px;
+    padding: 7px 10px;
+  }
+
+  .knowledge-workspace-page .kb-docs-search-wrapper {
+    max-width: none;
+  }
+
+  .knowledge-workspace-page .kb-doc-item {
+    min-height: 46px;
+    grid-template-columns: 20px 24px minmax(0, 1fr) auto auto;
+    gap: 6px;
+    padding: 4px 10px;
+  }
+
+  .knowledge-workspace-page .kb-doc-name {
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 }
 

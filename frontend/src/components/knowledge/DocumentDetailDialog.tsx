@@ -4,12 +4,17 @@ import { useModalFocusTrap } from '../../hooks/useModalFocusTrap'
 import AppIcon from '../common/AppIcon'
 import { formatDocumentPreviewText, shouldUseRawDocumentPreview } from './documentPreviewText'
 import { chunkKindLabel, vectorCountLabel, vectorCountSourceLabel } from './knowledgeLabels'
+import './DocumentDetailDialog.css'
 
 interface DocumentDetailDialogProps {
   detail: DocumentDetailResponse | null
   error: string
   focusChunkId?: string | null
+  citation?: { documentName?: string; excerpt: string }
+  loading?: boolean
   onClose: () => void
+  onAskDocument?: () => void
+  onRetry?: () => void
 }
 
 const DETAIL_VIEWS = [
@@ -24,13 +29,21 @@ const DocumentDetailDialog: React.FC<DocumentDetailDialogProps> = ({
   detail,
   error,
   focusChunkId,
+  citation,
+  loading = false,
   onClose,
+  onAskDocument,
+  onRetry,
 }) => {
   const backdropRef = useRef<HTMLDivElement | null>(null)
   const closeButtonRef = useRef<HTMLButtonElement | null>(null)
   const focusChunkRef = useRef<HTMLDivElement | null>(null)
   const [activeView, setActiveView] = useState<DetailView>(focusChunkId ? 'chunks' : 'overview')
   const [rawContentView, setRawContentView] = useState<'readable' | 'raw'>('readable')
+  const hasFocusedChunk = Boolean(
+    detail?.chunks.some((chunk) => focusChunkId && chunk.id === focusChunkId),
+  )
+  const citationChunkMissing = Boolean(citation && detail && focusChunkId && !hasFocusedChunk)
 
   useModalFocusTrap(backdropRef, {
     initialFocusRef: closeButtonRef,
@@ -38,22 +51,20 @@ const DocumentDetailDialog: React.FC<DocumentDetailDialogProps> = ({
   })
 
   useEffect(() => {
-    setActiveView(focusChunkId ? 'chunks' : 'overview')
-  }, [detail?.document.id, focusChunkId])
+    setActiveView(citationChunkMissing ? 'source' : focusChunkId ? 'chunks' : 'overview')
+  }, [detail?.document.id, focusChunkId, citationChunkMissing])
 
   useEffect(() => {
     if (activeView === 'chunks') {
-      focusChunkRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      focusChunkRef.current?.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'instant' : 'smooth' })
     }
-  }, [activeView, detail?.document.id, focusChunkId])
+  }, [activeView, detail?.document.id, focusChunkId, hasFocusedChunk])
 
   useEffect(() => {
     setRawContentView(shouldUseRawDocumentPreview(detail?.document.name ?? '') ? 'raw' : 'readable')
   }, [detail?.document.id, detail?.document.name])
 
-  const hasFocusedChunk = Boolean(
-    detail?.chunks.some((chunk) => focusChunkId && chunk.id === focusChunkId),
-  )
   const readableRawContent = useMemo(
     () => formatDocumentPreviewText(detail?.rawContent ?? ''),
     [detail?.rawContent],
@@ -70,26 +81,60 @@ const DocumentDetailDialog: React.FC<DocumentDetailDialogProps> = ({
       >
         <div className="kb-detail-header">
           <div>
-            <span>文档详情</span>
-            <h3 id="kb-detail-title">{detail?.document.name ?? '文档详情'}</h3>
+            <span>{citation ? '引用来源' : '文档详情'}</span>
+            <h3 id="kb-detail-title">{detail?.document.name ?? citation?.documentName ?? '文档详情'}</h3>
             {detail?.document.indexedAt && (
               <p>最近索引 {new Date(detail.document.indexedAt).toLocaleString('zh-CN')}</p>
             )}
           </div>
-          <button
-            aria-label="关闭文档详情"
-            className="kb-close-btn"
-            onClick={onClose}
-            ref={closeButtonRef}
-            title="关闭文档详情"
-            type="button"
-          >
-            <AppIcon name="x" size={18} />
-          </button>
+          <div className="kb-detail-actions">
+            {detail && onAskDocument && (
+              <button className="kb-detail-action-button" onClick={onAskDocument} type="button">
+                用此文档问答
+              </button>
+            )}
+            <button
+              aria-label="关闭文档详情"
+              className="kb-close-btn"
+              onClick={onClose}
+              ref={closeButtonRef}
+              title="关闭文档详情"
+              type="button"
+            >
+              <AppIcon name="x" size={18} />
+            </button>
+          </div>
         </div>
 
+        {citation?.excerpt && (
+          <section aria-label="回答中的引用片段" className="kb-detail-citation">
+            <h4>回答中的引用片段</h4>
+            <blockquote tabIndex={0}>{citation.excerpt}</blockquote>
+          </section>
+        )}
+
         {!error && detail && (
-          <div aria-label="文档详情视图" className="kb-detail-tabs" role="tablist">
+          <div
+            aria-label="文档详情视图"
+            className="kb-detail-tabs"
+            onKeyDown={(event) => {
+              const currentIndex = DETAIL_VIEWS.findIndex((view) => view.value === activeView)
+              const lastIndex = DETAIL_VIEWS.length - 1
+              const nextIndexByKey: Record<string, number | undefined> = {
+                ArrowLeft: currentIndex === 0 ? lastIndex : currentIndex - 1,
+                ArrowRight: currentIndex === lastIndex ? 0 : currentIndex + 1,
+                Home: 0,
+                End: lastIndex,
+              }
+              const nextIndex = nextIndexByKey[event.key]
+              if (nextIndex === undefined) return
+              event.preventDefault()
+              const nextView = DETAIL_VIEWS[nextIndex].value
+              setActiveView(nextView)
+              event.currentTarget.querySelector<HTMLButtonElement>(`#kb-detail-${nextView}-tab`)?.focus()
+            }}
+            role="tablist"
+          >
             {DETAIL_VIEWS.map((view) => (
               <button
                 aria-controls="kb-detail-panel"
@@ -109,8 +154,15 @@ const DocumentDetailDialog: React.FC<DocumentDetailDialogProps> = ({
           </div>
         )}
 
-        {error ? (
-          <div className="kb-detail-error kb-detail-error--drawer">{error}</div>
+        {loading ? (
+          <p className="kb-detail-loading" role="status">正在加载原文…</p>
+        ) : error ? (
+          <div className="kb-detail-error kb-detail-error--drawer" role="alert">
+            {error}
+            {onRetry && (
+              <button className="kb-detail-action-button" onClick={onRetry} type="button">重试</button>
+            )}
+          </div>
         ) : detail && (
           <div
             aria-labelledby={`kb-detail-${activeView}-tab`}
@@ -120,6 +172,11 @@ const DocumentDetailDialog: React.FC<DocumentDetailDialogProps> = ({
           >
             {detail.document.indexError && (
               <div className="kb-detail-error">索引错误：{detail.document.indexError}</div>
+            )}
+            {citationChunkMissing && (
+              <p className="kb-detail-citation-notice" role="status">
+                当前索引中找不到原引用位置，可查看文档原文和回答中保存的片段。
+              </p>
             )}
 
             {activeView === 'overview' && (

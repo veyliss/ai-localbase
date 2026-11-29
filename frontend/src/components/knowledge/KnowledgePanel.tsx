@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CitationNavigationTarget, DirectoryUploadTask, DocumentItem, KnowledgeBase } from '../../App'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { DirectoryUploadTask, DocumentItem, KnowledgeBase } from '../../App'
 import type {
   DocumentDetailResponse,
   EvalDatasetDetail,
@@ -41,6 +41,7 @@ interface KnowledgePanelProps {
   selectedDocumentId: string | null
   onSelectKnowledgeBase: (knowledgeBaseId: string) => void
   onSelectDocument: (knowledgeBaseId: string, documentId: string | null) => void
+  onAskDocument: (knowledgeBaseId: string, documentId: string) => void
   onCreateKnowledgeBase: (name: string, description: string, tags?: string[]) => void
   onDeleteKnowledgeBase: (knowledgeBaseId: string) => void
   onUploadFiles: (knowledgeBaseId: string, files: FileList | null) => void
@@ -85,8 +86,6 @@ interface KnowledgePanelProps {
     documentId: string | null,
     searchMode?: RetrievalSearchMode,
   ) => Promise<RetrievalDebugResponse>
-  citationNavigationTarget: CitationNavigationTarget | null
-  onCitationNavigationHandled: () => void
   onClose: () => void
 }
 
@@ -97,6 +96,7 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
   selectedDocumentId,
   onSelectKnowledgeBase,
   onSelectDocument,
+  onAskDocument,
   onCreateKnowledgeBase,
   onDeleteKnowledgeBase,
   onUploadFiles,
@@ -105,8 +105,6 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
   onCancelDirectoryUpload,
   onContinueDirectoryUpload,
   onRemoveDocument,
-  citationNavigationTarget,
-  onCitationNavigationHandled,
   onClose,
 }) => {
   // Use Context
@@ -147,7 +145,7 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
   const directoryInputRefs = useRef<Record<string, HTMLInputElement | null>>({})
 
   const selectedKnowledgeBase = useMemo(
-    () => knowledgeBases.find((item) => item.id === selectedKnowledgeBaseId) ?? knowledgeBases[0] ?? null,
+    () => knowledgeBases.find((item) => item.id === selectedKnowledgeBaseId) ?? null,
     [knowledgeBases, selectedKnowledgeBaseId],
   )
   const activeKnowledgeBaseId = selectedKnowledgeBase?.id ?? null
@@ -163,12 +161,6 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
     )).length
   }, [healthContext.healthByKnowledgeBase, selectedKnowledgeBase])
   const attentionActive = attentionOnly && attentionCount > 0
-
-  useEffect(() => {
-    if (open && !selectedKnowledgeBaseId && selectedKnowledgeBase) {
-      onSelectKnowledgeBase(selectedKnowledgeBase.id)
-    }
-  }, [open, selectedKnowledgeBaseId, selectedKnowledgeBase, onSelectKnowledgeBase])
 
   useLayoutEffect(() => {
     clearRetrievalDebug()
@@ -273,27 +265,10 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
     return report
   }
 
-  const handleOpenDocumentDetail = useCallback(async (knowledgeBaseId: string, documentId: string, chunkId?: string) => {
-    await docContext.openDocumentDetail(knowledgeBaseId, documentId, chunkId)
-  }, [docContext])
-
-  useEffect(() => {
-    if (!open || !citationNavigationTarget) {
-      return
-    }
-    const { knowledgeBaseId, documentId, chunkId } = citationNavigationTarget
-    onSelectKnowledgeBase(knowledgeBaseId)
-    onSelectDocument(knowledgeBaseId, documentId)
-    void handleOpenDocumentDetail(knowledgeBaseId, documentId, chunkId)
-    onCitationNavigationHandled()
-  }, [
-    open,
-    citationNavigationTarget,
-    handleOpenDocumentDetail,
-    onCitationNavigationHandled,
-    onSelectDocument,
-    onSelectKnowledgeBase,
-  ])
+  const { closeDocumentDetail, documentDetail, openDocumentDetail } = docContext
+  useLayoutEffect(() => {
+    closeDocumentDetail()
+  }, [activeKnowledgeBaseId, closeDocumentDetail])
 
   const handleReindexDocument = async (knowledgeBaseId: string, documentId: string) => {
     await docContext.reindexDocument(knowledgeBaseId, documentId)
@@ -460,24 +435,15 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
                       onToggleAttention={() => setAttentionOnly((current) => !current)}
                       selectedDocumentId={selectedDocumentId}
                       trailing={(
-                        <>
-                          {activeKnowledgeBaseId && (
-                            <UploadMenuButton
-                              onUploadDirectory={(event) => handleDirectoryChange(activeKnowledgeBaseId, event)}
-                              onUploadFiles={(event) => handleFileChange(activeKnowledgeBaseId, event)}
-                              registerDirectoryInput={(element) => registerDirectoryInput(activeKnowledgeBaseId, element)}
-                            />
-                          )}
-                          <button
-                            className="workspace-page-back"
-                            onClick={onClose}
-                            type="button"
-                            aria-label="返回聊天"
-                            title="返回聊天"
-                          >
-                            <AppIcon name="chevronLeft" size={20} />
-                          </button>
-                        </>
+                        <button
+                          className="workspace-page-back"
+                          onClick={onClose}
+                          type="button"
+                          aria-label="返回聊天"
+                          title="返回聊天"
+                        >
+                          <AppIcon name="chevronLeft" size={20} />
+                        </button>
                       )}
                     />
 
@@ -507,6 +473,13 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
                       retrievalDebugKnowledgeBaseId={healthContext.retrievalDebugKnowledgeBaseId}
                       generatingEvalDataset={evalContext.generatingKnowledgeBaseId === activeKnowledgeBaseId}
                       attentionOnly={attentionActive}
+                      uploadAction={(
+                        <UploadMenuButton
+                          onUploadDirectory={(event) => handleDirectoryChange(activeKnowledgeBaseId, event)}
+                          onUploadFiles={(event) => handleFileChange(activeKnowledgeBaseId, event)}
+                          registerDirectoryInput={(element) => registerDirectoryInput(activeKnowledgeBaseId, element)}
+                        />
+                      )}
                       onToggleUploadTaskDetails={() => setShowUploadTaskDetails(prev => !prev)}
                       onToggleFailedItems={() => setShowFailedItems(prev => !prev)}
                       onToggleSkippedItems={() => setShowSkippedItems(prev => !prev)}
@@ -524,8 +497,8 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
                       onDeleteSavedEvalDataset={(datasetId) => void handleDeleteSavedEvalDataset(datasetId)}
                       onLoadEvalRuns={() => void loadEvalRuns(activeKnowledgeBaseId)}
                       onGenerateEvalDataset={() => void handleGenerateEvalDataset(activeKnowledgeBaseId)}
-                      onSelectDocument={(documentId) => onSelectDocument(activeKnowledgeBaseId, documentId)}
-                      onOpenDocumentDetail={(documentId) => void handleOpenDocumentDetail(activeKnowledgeBaseId, documentId)}
+                      onOpenDocumentDetail={(documentId) => void openDocumentDetail(activeKnowledgeBaseId, documentId)}
+                      onAskDocument={(documentId) => onAskDocument(activeKnowledgeBaseId, documentId)}
                       onRemoveDocument={(documentId) => onRemoveDocument(activeKnowledgeBaseId, documentId)}
                     />
                   </>
@@ -560,12 +533,16 @@ const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
         />
       )}
 
-      {(docContext.documentDetail || docContext.documentDetailError) && (
+      {(documentDetail || docContext.documentDetailError) && (
         <DocumentDetailDialog
-          detail={docContext.documentDetail}
+          detail={documentDetail}
           error={docContext.documentDetailError}
           focusChunkId={docContext.documentDetailFocusChunkId}
-          onClose={docContext.closeDocumentDetail}
+          onClose={closeDocumentDetail}
+          onAskDocument={activeKnowledgeBaseId && documentDetail ? () => {
+            closeDocumentDetail()
+            onAskDocument(activeKnowledgeBaseId, documentDetail.document.id)
+          } : undefined}
         />
       )}
 

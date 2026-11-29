@@ -32,7 +32,7 @@ interface DocumentContextValue {
 
   // Document Detail
   documentDetail: DocumentDetailResponse | null
-  documentDetailLoading: boolean
+  documentDetailLoadingId: string | null
   documentDetailError: string
   documentDetailFocusChunkId: string
   openDocumentDetail: (knowledgeBaseId: string, documentId: string, focusChunkId?: string) => Promise<void>
@@ -97,10 +97,10 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
 
   // Document Detail
   const [documentDetail, setDocumentDetail] = useState<DocumentDetailResponse | null>(null)
-  const [documentDetailLoading, setDocumentDetailLoading] = useState(false)
   const [documentDetailLoadingId, setDocumentDetailLoadingId] = useState<string | null>(null)
   const [documentDetailError, setDocumentDetailError] = useState('')
   const [documentDetailFocusChunkId, setDocumentDetailFocusChunkId] = useState('')
+  const documentDetailRequestId = useRef(0)
 
   // Document Actions
   const [reindexingDocumentId, setReindexingDocumentId] = useState<string | null>(null)
@@ -127,30 +127,34 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
       return // Already loading this document
     }
 
+    const requestId = ++documentDetailRequestId.current
     setDocumentDetailLoadingId(documentId)
-    setDocumentDetailLoading(true)
     setDocumentDetailError('')
     setDocumentDetailFocusChunkId(focusChunkId)
 
     try {
       const detail = await fetchKnowledgeBaseDocumentDetail(knowledgeBaseId, documentId, focusChunkId)
+      if (documentDetailRequestId.current !== requestId) return
       setDocumentDetail(detail)
       setSelectedDocumentId(documentId)
     } catch (err) {
-      setDocumentDetailError(await safeExtractMessage(err))
+      const message = await safeExtractMessage(err)
+      if (documentDetailRequestId.current === requestId) setDocumentDetailError(message)
     } finally {
-      setDocumentDetailLoading(false)
-      setDocumentDetailLoadingId(null)
+      if (documentDetailRequestId.current === requestId) setDocumentDetailLoadingId(null)
     }
   }, [documentDetailLoadingId])
 
   const closeDocumentDetail = useCallback(() => {
+    documentDetailRequestId.current += 1
     setDocumentDetail(null)
+    setDocumentDetailLoadingId(null)
     setDocumentDetailError('')
     setDocumentDetailFocusChunkId('')
   }, [])
 
   const reindexDocument = useCallback(async (knowledgeBaseId: string, documentId: string) => {
+    const detailRequestId = documentDetailRequestId.current
     setReindexingDocumentId(documentId)
     setReindexError('')
 
@@ -158,7 +162,7 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
       await onReindexDocument(knowledgeBaseId, documentId)
 
       // Refresh document detail if it's currently open
-      if (documentDetail?.document.id === documentId) {
+      if (detailRequestId === documentDetailRequestId.current && documentDetail?.document.id === documentId) {
         await openDocumentDetail(knowledgeBaseId, documentId, documentDetailFocusChunkId)
       }
 
@@ -353,7 +357,7 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
 
       // Document Detail
       documentDetail,
-      documentDetailLoading,
+      documentDetailLoadingId,
       documentDetailError,
       documentDetailFocusChunkId,
       openDocumentDetail,
@@ -375,7 +379,7 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
       selectedDocumentId,
       selectDocument,
       documentDetail,
-      documentDetailLoading,
+      documentDetailLoadingId,
       documentDetailError,
       documentDetailFocusChunkId,
       openDocumentDetail,

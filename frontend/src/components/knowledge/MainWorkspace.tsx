@@ -42,6 +42,7 @@ interface MainWorkspaceProps {
   retrievalDebugKnowledgeBaseId: string | null
   generatingEvalDataset: boolean
   attentionOnly: boolean
+  uploadAction: React.ReactNode
   onToggleUploadTaskDetails: () => void
   onToggleFailedItems: () => void
   onToggleSkippedItems: () => void
@@ -59,8 +60,8 @@ interface MainWorkspaceProps {
   onDeleteSavedEvalDataset: (datasetId: string) => void
   onLoadEvalRuns: () => void
   onGenerateEvalDataset: () => void
-  onSelectDocument: (documentId: string | null) => void
   onOpenDocumentDetail: (documentId: string) => void
+  onAskDocument: (documentId: string) => void
   onRemoveDocument: (documentId: string) => void
 }
 
@@ -172,6 +173,7 @@ const MainWorkspace: React.FC<MainWorkspaceProps> = ({
   retrievalDebugKnowledgeBaseId,
   generatingEvalDataset,
   attentionOnly,
+  uploadAction,
   onToggleUploadTaskDetails,
   onToggleFailedItems,
   onToggleSkippedItems,
@@ -189,8 +191,8 @@ const MainWorkspace: React.FC<MainWorkspaceProps> = ({
   onDeleteSavedEvalDataset,
   onLoadEvalRuns,
   onGenerateEvalDataset,
-  onSelectDocument,
   onOpenDocumentDetail,
+  onAskDocument,
   onRemoveDocument,
 }) => {
   const docContext = useDocument()
@@ -233,6 +235,7 @@ const MainWorkspace: React.FC<MainWorkspaceProps> = ({
           options={WORKSPACE_VIEW_OPTIONS}
           panelId="kb-workspace-primary-panel"
         />
+        {uploadAction}
       </div>
 
       <div
@@ -247,11 +250,11 @@ const MainWorkspace: React.FC<MainWorkspaceProps> = ({
               documents={knowledgeBase.documents}
               healthDocuments={activeHealth?.documents}
               selectedDocumentId={selectedDocumentId}
-              documentDetailLoadingId={docContext.documentDetailLoading ? selectedDocumentId : null}
+              documentDetailLoadingId={docContext.documentDetailLoadingId}
               reindexingDocumentId={docContext.reindexingDocumentId}
               attentionOnly={attentionOnly}
-              onSelectDocument={onSelectDocument}
               onOpenDocumentDetail={onOpenDocumentDetail}
+              onAskDocument={onAskDocument}
               onReindexDocument={onReindexDocument}
               onRemoveDocument={onRemoveDocument}
             />

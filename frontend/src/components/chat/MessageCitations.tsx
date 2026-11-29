@@ -97,6 +97,7 @@ const MessageCitations: React.FC<MessageCitationsProps> = ({
               {scoreLabel(source.score) && <span>{scoreLabel(source.score)}</span>}
               {source.documentId && (
                 <button
+                  aria-haspopup="dialog"
                   type="button"
                   onClick={() => onOpenCitationSource?.(source)}
                   disabled={!onOpenCitationSource}

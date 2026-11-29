@@ -209,6 +209,11 @@ test.describe('知识库核心浏览器工作流', () => {
 
     const fileName = await uploadAndWaitForIndex(page)
     await page.locator('.app-rail-nav').getByRole('button', { name: '聊天', exact: true }).click()
+    await page.getByRole('button', { name: /^选择检索范围/ }).click()
+    const scopeDialog = page.getByRole('dialog', { name: '选择检索范围' })
+    await scopeDialog.getByRole('radio', { name: '整个知识库' }).check()
+    await scopeDialog.getByRole('combobox', { name: '知识库' }).selectOption(knowledgeBaseId)
+    await scopeDialog.getByRole('button', { name: /^(应用范围|在新会话中使用)$/ }).click()
     await page.locator('textarea[placeholder*="输入您的问题"]').fill(chatQuery)
     await page.getByRole('button', { name: '发送消息' }).click()
 
@@ -219,5 +224,7 @@ test.describe('知识库核心浏览器工作流', () => {
     await expect(detailDialog).toBeVisible()
     await expect(detailDialog).toContainText(fileName)
     await expect(detailDialog.locator('.kb-detail-chunk--focused')).toContainText('Qdrant 的 payload')
+    await detailDialog.getByRole('button', { name: '关闭文档详情' }).click()
+    await expect(page.locator('.messages-container')).toContainText(chatQuery)
   })
 })

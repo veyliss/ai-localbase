@@ -7,10 +7,18 @@ export const useKnowledgeWorkspaceState = () => {
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null)
   const [collapsedKnowledgeBases, setCollapsedKnowledgeBases] = useState<Record<string, boolean>>({})
 
-  const selectedKnowledgeBase = useMemo(
-    () => knowledgeBases.find((knowledgeBase) => knowledgeBase.id === selectedKnowledgeBaseId) ?? null,
-    [knowledgeBases, selectedKnowledgeBaseId],
-  )
+  const selectedKnowledgeBase = useMemo(() => {
+    if (selectedKnowledgeBaseId) {
+      return knowledgeBases.find((knowledgeBase) => knowledgeBase.id === selectedKnowledgeBaseId) ?? null
+    }
+    if (!selectedDocumentId) return null
+
+    // Older conversations can store a document ID without its knowledge base.
+    const matchingBases = knowledgeBases.filter((knowledgeBase) => (
+      knowledgeBase.documents.some((document) => document.id === selectedDocumentId)
+    ))
+    return matchingBases.length === 1 ? matchingBases[0] : null
+  }, [knowledgeBases, selectedKnowledgeBaseId, selectedDocumentId])
 
   const selectedDocument = useMemo<DocumentItem | null>(() => {
     if (!selectedKnowledgeBase || !selectedDocumentId) {

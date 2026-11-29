@@ -158,7 +158,7 @@ test.describe('知识库文档重建流程', () => {
   test('重建成功后立即更新文档和索引健康状态', async ({ page }) => {
     const requests = await installMocks(page)
     await page.goto('/')
-    await expect(page.getByRole('button', { name: '聊天' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '聊天', exact: true })).toBeVisible()
     await page.locator('.app-rail-nav').getByRole('button', { name: '知识库' }).click()
 
     const row = page.locator('.kb-doc-item').filter({ hasText: 'rebuild-me.pdf' })
@@ -181,7 +181,7 @@ test.describe('知识库文档重建流程', () => {
   test('重建失败时保留旧列表数据且不报告刷新成功', async ({ page }) => {
     const requests = await installMocks(page, true)
     await page.goto('/')
-    await expect(page.getByRole('button', { name: '聊天' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '聊天', exact: true })).toBeVisible()
     await page.locator('.app-rail-nav').getByRole('button', { name: '知识库' }).click()
 
     const row = page.locator('.kb-doc-item').filter({ hasText: 'rebuild-me.pdf' })

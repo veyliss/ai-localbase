@@ -4,7 +4,7 @@ import { KnowledgeBaseProvider } from './contexts/KnowledgeBaseContext'
 import { EvalDatasetProvider } from './contexts/EvalDatasetContext'
 import { HealthProvider } from './contexts/HealthContext'
 import KnowledgePanel from './KnowledgePanel'
-import type { CitationNavigationTarget, DirectoryUploadTask, DocumentItem, KnowledgeBase } from '../../App'
+import type { DirectoryUploadTask, DocumentItem, KnowledgeBase } from '../../App'
 import type {
   DocumentDetailResponse,
   EvalDatasetDetail,
@@ -30,6 +30,7 @@ interface KnowledgePanelWrapperProps {
   selectedDocumentId: string | null
   onSelectKnowledgeBase: (knowledgeBaseId: string) => void
   onSelectDocument: (knowledgeBaseId: string, documentId: string | null) => void
+  onAskDocument: (knowledgeBaseId: string, documentId: string) => void
   onCreateKnowledgeBase: (name: string, description: string) => void
   onDeleteKnowledgeBase: (knowledgeBaseId: string) => void
   onUploadFiles: (knowledgeBaseId: string, files: FileList | null) => void
@@ -74,8 +75,6 @@ interface KnowledgePanelWrapperProps {
     documentId: string | null,
     searchMode?: RetrievalSearchMode,
   ) => Promise<RetrievalDebugResponse>
-  citationNavigationTarget: CitationNavigationTarget | null
-  onCitationNavigationHandled: () => void
   onClose: () => void
 }
 
@@ -88,7 +87,7 @@ const KnowledgePanelWrapper: React.FC<KnowledgePanelWrapperProps> = (props) => {
     >
       <DocumentProvider onReindexDocument={props.onReindexDocument}>
         <EvalDatasetProvider
-          knowledgeBaseId={props.selectedKnowledgeBaseId ?? props.knowledgeBases[0]?.id ?? null}
+          knowledgeBaseId={props.selectedKnowledgeBaseId}
           documentId={props.selectedDocumentId}
           onAddEvalDatasetCandidate={props.onAddEvalDatasetCandidate}
         >

@@ -8,6 +8,8 @@ import {
 import { createDefaultAppConfig, normalizeAppConfig } from './app/appConfig'
 import { buildChatRequestBody } from './chat/chatRequest'
 import ChatArea from './components/ChatArea'
+import ChatScopeDialog, { type ChatScopeTarget } from './components/chat/ChatScopeDialog'
+import CitationSourcePreview from './components/chat/CitationSourcePreview'
 import Sidebar from './components/Sidebar'
 import Login from './components/Login'
 import KnowledgePanelWrapper from './components/knowledge/KnowledgePanelWrapper'
@@ -119,12 +121,6 @@ export interface ChatSourceMetadata {
   tableRow?: string
   tableColumns?: string
   citationSnippet?: string
-}
-
-export interface CitationNavigationTarget {
-  knowledgeBaseId: string
-  documentId: string
-  chunkId?: string
 }
 
 export interface ChatMessage {
@@ -418,8 +414,6 @@ function AppContent() {
     setActiveConversationId,
     activeWorkspace,
     setActiveWorkspace,
-    citationNavigationTarget,
-    setCitationNavigationTarget,
     streamingConversationId,
     setStreamingConversationId,
   } = useConversationWorkspaceState(createEmptyConversation)
@@ -431,6 +425,12 @@ function AppContent() {
   const chatAbortControllerRef = useRef<AbortController | null>(null)
   const activeChatRequestRef = useRef<{ requestId: string; conversationId: string } | null>(null)
   const pendingConversationSelection = useRef<{ conversationId: string } | null>(null)
+  const [knowledgeBrowseSelection, setKnowledgeBrowseSelection] = useState<{
+    knowledgeBaseId: string
+    documentId: string | null
+  } | null>(null)
+  const [scopeRequest, setScopeRequest] = useState<ChatScopeTarget | 'picker' | null>(null)
+  const [citationPreviewSource, setCitationPreviewSource] = useState<ChatSourceMetadata | null>(null)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
   const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 768px)').matches)
 
@@ -445,13 +445,23 @@ function AppContent() {
   }, [])
 
   const closeMobileSidebar = useCallback(() => setMobileSidebarOpen(false), [])
+  const closeScopeDialog = useCallback(() => setScopeRequest(null), [])
+  const closeCitationPreview = useCallback(() => setCitationPreviewSource(null), [])
 
+  const browsedKnowledgeBase = knowledgeBases.find((knowledgeBase) => (
+    knowledgeBase.id === (knowledgeBrowseSelection?.knowledgeBaseId ?? selectedKnowledgeBase?.id)
+  )) ?? knowledgeBases[0]
+  const browsedKnowledgeBaseId = browsedKnowledgeBase?.id ?? null
+  const browsedDocumentId = knowledgeBrowseSelection?.knowledgeBaseId === browsedKnowledgeBaseId
+    ? browsedKnowledgeBase?.documents.find((document) => document.id === knowledgeBrowseSelection?.documentId)?.id ?? null
+    : null
 
   const [config, setConfig] = useState<AppConfig>(createDefaultAppConfig)
 
   const {
     authCheckDone,
     authRequired,
+    initialDataLoaded,
     backendReady,
     backendWarmupRequired,
     setBackendReady,
@@ -467,6 +477,14 @@ function AppContent() {
     setSelectedKnowledgeBaseId,
     setSelectedDocumentId,
   })
+
+  useEffect(() => {
+    if (activeWorkspace === 'knowledge' && initialDataLoaded && browsedKnowledgeBaseId) {
+      setKnowledgeBrowseSelection((current) => current?.knowledgeBaseId === browsedKnowledgeBaseId
+        ? current
+        : { knowledgeBaseId: browsedKnowledgeBaseId, documentId: null })
+    }
+  }, [activeWorkspace, browsedKnowledgeBaseId, initialDataLoaded])
 
   const {
     sidebarOpen,
@@ -524,6 +542,11 @@ function AppContent() {
     setSelectedKnowledgeBaseId(activeConversation.knowledgeBaseId || null)
     setSelectedDocumentId(activeConversation.documentId || null)
   }, [activeConversation, activeConversationId, setActiveConversationId, setSelectedKnowledgeBaseId, setSelectedDocumentId])
+
+  const scopeUnavailable = activeConversation.knowledgeScope === 'selected' && (
+    Boolean(activeConversation.knowledgeBaseId && !selectedKnowledgeBase) ||
+    Boolean(activeConversation.documentId && !selectedDocument)
+  )
 
   const [conversationDrafts, setConversationDrafts] = useState<Record<string, string>>({})
   // Bootstrap replaces its temporary conversation once the saved history loads.
@@ -601,6 +624,9 @@ function AppContent() {
   }
 
   const activateConversationScope = (knowledgeBaseId: string, documentId: string) => {
+    if (conversationMatchesScope(activeConversation, knowledgeBaseId, documentId)) {
+      return activeConversation.id
+    }
     if (!ensureNoActiveGeneration('切换知识库范围')) {
       return
     }
@@ -609,11 +635,7 @@ function AppContent() {
     setSelectedKnowledgeBaseId(knowledgeBaseId || null)
     setSelectedDocumentId(documentId || null)
 
-    if (activeConversation && conversationMatchesScope(activeConversation, knowledgeBaseId, documentId)) {
-      return
-    }
-
-    if (activeConversation?.localOnly && activeConversation.messages.length === 0) {
+    if (activeConversation.localOnly && activeConversation.messages.length === 0) {
       setConversations((prev) => prev.map((conversation) => (
         conversation.id === activeConversation.id
           ? {
@@ -624,7 +646,7 @@ function AppContent() {
             }
           : conversation
       )))
-      return
+      return activeConversation.id
     }
 
     const conversation = startConversationForScope(knowledgeBaseId, documentId)
@@ -833,6 +855,10 @@ function AppContent() {
   }
 
   const handleRegenerateMessage = async (messageId: string) => {
+    if (scopeUnavailable) {
+      showToast('warning', '当前资料已不可用，请重新选择检索范围。')
+      return
+    }
     if (!activeConversation || !ensureNoActiveGeneration('重新生成')) {
       return
     }
@@ -869,7 +895,7 @@ function AppContent() {
       const createdKnowledgeBase = await createKnowledgeBase(name, description, tags)
 
       setKnowledgeBases((prev) => [createdKnowledgeBase, ...prev])
-      activateConversationScope(createdKnowledgeBase.id, '')
+      setKnowledgeBrowseSelection({ knowledgeBaseId: createdKnowledgeBase.id, documentId: null })
     } catch (error) {
       const message =
         error instanceof Error ? error.message : '创建知识库失败，请稍后重试。'
@@ -881,13 +907,9 @@ function AppContent() {
     try {
       await deleteKnowledgeBase(knowledgeBaseId)
 
-      const nextKnowledgeBases = knowledgeBases.filter(
+      setKnowledgeBases((current) => current.filter(
         (knowledgeBase) => knowledgeBase.id !== knowledgeBaseId,
-      )
-      setKnowledgeBases(nextKnowledgeBases)
-      if (selectedKnowledgeBaseId === knowledgeBaseId) {
-        activateConversationScope(nextKnowledgeBases[0]?.id ?? '', '')
-      }
+      ))
     } catch (error) {
       const message =
         error instanceof Error ? error.message : '删除知识库失败，请稍后重试。'
@@ -896,14 +918,16 @@ function AppContent() {
   }
 
   const handleSelectKnowledgeBase = (knowledgeBaseId: string) => {
-    activateConversationScope(knowledgeBaseId, '')
+    setKnowledgeBrowseSelection((current) => current?.knowledgeBaseId === knowledgeBaseId
+      ? current
+      : { knowledgeBaseId, documentId: null })
   }
 
   const handleSelectDocument = (
     knowledgeBaseId: string,
     documentId: string | null,
   ) => {
-    activateConversationScope(knowledgeBaseId, documentId ?? '')
+    setKnowledgeBrowseSelection({ knowledgeBaseId, documentId })
   }
 
   const handleGenerateEvalDataset = async (
@@ -1475,9 +1499,11 @@ function AppContent() {
         ),
       )
 
-      if (selectedDocumentId === documentId) {
-        activateConversationScope(knowledgeBaseId, '')
-      }
+      setKnowledgeBrowseSelection((current) => (
+        current?.knowledgeBaseId === knowledgeBaseId && current.documentId === documentId
+          ? { knowledgeBaseId, documentId: null }
+          : current
+      ))
     } catch (error) {
       const message =
         error instanceof Error ? error.message : '删除文档失败，请稍后重试。'
@@ -1527,6 +1553,10 @@ function AppContent() {
 
   const handleSendMessage = async (content: string, fromComposer: boolean) => {
     if (!activeConversation) {
+      return
+    }
+    if (scopeUnavailable) {
+      showToast('warning', '当前资料已不可用，请重新选择检索范围。')
       return
     }
 
@@ -2010,16 +2040,30 @@ function AppContent() {
   }
 
   const handleOpenCitationSource = (source: ChatSourceMetadata) => {
-    if (!source.knowledgeBaseId || !source.documentId) {
+    setCitationPreviewSource(source)
+  }
+
+  const handleAskDocument = (knowledgeBaseId: string, documentId: string) => {
+    if (!initialDataLoaded) {
+      showToast('info', '正在加载会话，请稍后再试。')
       return
     }
-    activateConversationScope(source.knowledgeBaseId, source.documentId)
-    setCitationNavigationTarget({
-      knowledgeBaseId: source.knowledgeBaseId,
-      documentId: source.documentId,
-      chunkId: source.chunkId,
-    })
-    setActiveWorkspace('knowledge')
+    setScopeRequest({ knowledgeBaseId, documentId })
+  }
+
+  const handleApplyChatScope = ({ knowledgeBaseId, documentId }: ChatScopeTarget) => {
+    if (!initialDataLoaded) return
+    const knowledgeBase = knowledgeBases.find((item) => item.id === knowledgeBaseId)
+    if (
+      (knowledgeBaseId && !knowledgeBase) ||
+      (documentId && !knowledgeBase?.documents.some((item) => item.id === documentId))
+    ) {
+      showToast('warning', '该资料已不可用，请重新选择检索范围。')
+      return
+    }
+    if (!activateConversationScope(knowledgeBaseId, documentId)) return
+    closeScopeDialog()
+    setActiveWorkspace('chat')
   }
 
   const conversationSidebarOpen = isMobile ? mobileSidebarOpen : sidebarOpen
@@ -2060,6 +2104,8 @@ function AppContent() {
             sidebarOpen={conversationSidebarOpen}
             mobileSidebarOpen={isMobile && mobileSidebarOpen}
             onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+            onOpenScope={initialDataLoaded ? () => setScopeRequest('picker') : undefined}
+            scopeUnavailable={scopeUnavailable}
             activeConversation={activeConversation}
             selectedKnowledgeBase={selectedKnowledgeBase}
             selectedDocument={selectedDocument}
@@ -2089,10 +2135,11 @@ function AppContent() {
             knowledgeBases={knowledgeBases}
             collapsedKnowledgeBases={collapsedKnowledgeBases}
             onToggleCollapse={handleToggleKnowledgeBaseCollapse}
-            selectedKnowledgeBaseId={selectedKnowledgeBase?.id ?? null}
-            selectedDocumentId={selectedDocumentId}
+            selectedKnowledgeBaseId={browsedKnowledgeBaseId}
+            selectedDocumentId={browsedDocumentId}
             onSelectKnowledgeBase={handleSelectKnowledgeBase}
             onSelectDocument={handleSelectDocument}
+            onAskDocument={handleAskDocument}
             onCreateKnowledgeBase={handleCreateKnowledgeBase}
             onDeleteKnowledgeBase={handleDeleteKnowledgeBase}
             onUploadFiles={handleUploadFiles}
@@ -2114,8 +2161,6 @@ function AppContent() {
             onFetchDocumentDetail={handleFetchDocumentDetail}
             onReindexDocument={handleReindexDocument}
             onDebugRetrieval={handleDebugRetrieval}
-            citationNavigationTarget={citationNavigationTarget}
-            onCitationNavigationHandled={() => setCitationNavigationTarget(null)}
             onClose={() => handleChangeWorkspace('chat')}
           />
         )}
@@ -2129,6 +2174,24 @@ function AppContent() {
             onCopyMcpToken={handleCopyMcpToken}
             onResetMcpToken={handleResetMcpToken}
             onLogout={logout}
+          />
+        )}
+
+        {activeWorkspace === 'chat' && (
+          <CitationSourcePreview
+            source={citationPreviewSource}
+            onClose={closeCitationPreview}
+            onAskDocument={handleAskDocument}
+          />
+        )}
+        {scopeRequest && (
+          <ChatScopeDialog
+            knowledgeBases={knowledgeBases}
+            conversation={activeConversation}
+            resolvedKnowledgeBaseId={selectedKnowledgeBase?.id}
+            documentTarget={scopeRequest === 'picker' ? undefined : scopeRequest}
+            onApply={handleApplyChatScope}
+            onClose={closeScopeDialog}
           />
         )}
       </div>

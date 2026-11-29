@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { CitationNavigationTarget, Conversation, WorkspaceView } from '../App'
+import type { Conversation, WorkspaceView } from '../App'
 
 export const useConversationWorkspaceState = (
   createInitialConversation: () => Conversation,
@@ -9,8 +9,6 @@ export const useConversationWorkspaceState = (
   ])
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null)
   const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceView>('chat')
-  const [citationNavigationTarget, setCitationNavigationTarget] =
-    useState<CitationNavigationTarget | null>(null)
   const [streamingConversationId, setStreamingConversationId] = useState<string | null>(null)
 
   return {
@@ -20,8 +18,6 @@ export const useConversationWorkspaceState = (
     setActiveConversationId,
     activeWorkspace,
     setActiveWorkspace,
-    citationNavigationTarget,
-    setCitationNavigationTarget,
     streamingConversationId,
     setStreamingConversationId,
   }

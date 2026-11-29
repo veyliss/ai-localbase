@@ -48,7 +48,7 @@ const evalRun = (runId: string, overrides: Partial<EvalRunSummary> = {}): EvalRu
 
 const openEvalTrend = async (page: Page) => {
   await page.goto('/')
-  await expect(page.getByRole('button', { name: '聊天' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '聊天', exact: true })).toBeVisible()
   await page.locator('.app-rail-nav').getByRole('button', { name: '知识库' }).click()
   await page.getByRole('tab', { name: '质量评估' }).click()
   await page.getByRole('tab', { name: '质量趋势' }).click()
@@ -356,8 +356,9 @@ test.describe('隔离知识库工作区回归', () => {
   test('上传目录菜单会打开带目录选择属性的文件选择器', async ({ page }) => {
     const unexpectedRequests = await installKnowledgeApiMocks(page)
     await page.goto('/')
-    await expect(page.getByRole('button', { name: '聊天' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '聊天', exact: true })).toBeVisible()
     await page.locator('.app-rail-nav').getByRole('button', { name: '知识库' }).click()
+    await page.getByRole('tab', { name: '检索测试', exact: true }).click()
     await expect(page.locator('.knowledge-workspace-page')).toBeVisible()
 
     await page.getByRole('button', { name: '上传' }).click()
@@ -369,10 +370,28 @@ test.describe('隔离知识库工作区回归', () => {
     expect(unexpectedRequests).toEqual([])
   })
 
-  test('知识库切换保持文档作用域，健康视图展示维度诊断', async ({ page }) => {
+  test('知识库浏览和检索测试保留聊天范围，文档名称打开详情', async ({ page }) => {
     const unexpectedRequests = await installKnowledgeApiMocks(page)
+    await page.route('**/api/knowledge-bases/kb-beta/documents/doc-beta?*', (route) => respondJson(route, {
+      knowledgeBaseId: 'kb-beta', document: documents.beta, rawContent: '合成文档正文', summary: '合成文档摘要', chunks: [],
+      diagnostics: {
+        rawContentChars: 6, chunkCount: 2, vectorCount: 2, vectorCountStatus: 'ok', vectorCountSource: 'actual',
+        summaryChunkCount: 0, structuredRowCount: 0, rawContentAvailable: true, qdrantEnabled: true,
+        rawContentTruncated: false, chunkPreviewTruncated: false, contentSource: 'source',
+      },
+    }))
+    await page.route('**/api/knowledge-bases/kb-beta/retrieval/debug', (route) => respondJson(route, {
+      knowledgeBaseId: 'kb-beta', documentId: 'doc-beta', query: '合成文档问题', searchMode: 'dense',
+      rerankStrategy: 'keyword', elapsedMs: 4, count: 0, lowConfidence: true, contextPreview: '', sources: [], items: [],
+      confidence: { status: 'low', summary: '合成低置信度', topScore: 0, averageScore: 0, evidenceCoverage: 0 },
+    }))
     await page.goto('/')
-    await expect(page.getByRole('button', { name: '聊天' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '聊天', exact: true })).toBeVisible()
+    const chatScope = page.getByRole('button', { name: /^选择检索范围/ })
+    await expect(chatScope).toBeEnabled()
+    const initialChatScope = await chatScope.getAttribute('aria-label')
+    const chatInput = page.getByPlaceholder('输入您的问题', { exact: false })
+    await chatInput.fill('浏览时保留的聊天草稿')
 
     await page.locator('.app-rail-nav').getByRole('button', { name: '知识库' }).click()
     await expect(page.locator('.knowledge-workspace-page')).toBeVisible()
@@ -390,9 +409,159 @@ test.describe('隔离知识库工作区回归', () => {
     const secondDocument = page.locator('.kb-doc-item').filter({ hasText: 'notes.md' })
     await expect(secondDocument).toBeVisible()
     await expect(page.locator('.kb-doc-item').filter({ hasText: 'alpha.pdf' })).toHaveCount(0)
-    await secondDocument.locator('.kb-doc-main').click()
-    await expect(secondDocument).toHaveClass(/kb-doc-item--active/)
+    const testScope = page.getByRole('button', { name: '检索测试范围：全部文档' })
+    const documentName = secondDocument.getByRole('button', { name: 'notes.md', exact: true })
+    await documentName.click()
+    const detail = page.getByRole('dialog', { name: 'notes.md' })
+    await expect(detail).toContainText('合成文档摘要')
+    await detail.getByRole('button', { name: '关闭文档详情' }).click()
+    await expect(documentName).toBeFocused()
+    await expect(testScope).toBeVisible()
+    await expect(secondDocument).not.toHaveClass(/kb-doc-item--active/)
 
+    await testScope.click()
+    await page.getByRole('option', { name: /notes\.md/ }).click()
+    await expect(secondDocument).toHaveClass(/kb-doc-item--active/)
+    await page.getByRole('tab', { name: '检索测试' }).click()
+    await page.getByRole('tab', { name: '检索调试' }).click()
+    await page.getByRole('textbox', { name: '检索测试问题' }).fill('合成文档问题')
+    const retrievalRequest = page.waitForRequest('**/api/knowledge-bases/kb-beta/retrieval/debug')
+    await page.getByRole('button', { name: '运行检索' }).click()
+    expect((await retrievalRequest).postDataJSON()).toMatchObject({ documentId: 'doc-beta' })
+    await expect(page.getByText('检索耗时', { exact: true })).toBeVisible()
+
+    await page.locator('.app-rail-nav').getByRole('button', { name: '聊天' }).click()
+    await expect(chatScope).toHaveAttribute('aria-label', initialChatScope ?? '')
+    await expect(chatInput).toHaveValue('浏览时保留的聊天草稿')
+
+    await page.locator('.app-rail-nav').getByRole('button', { name: '知识库' }).click()
+    await expect(page.getByRole('button', { name: '检索测试范围：notes.md' })).toBeVisible()
+    await secondDocument.getByRole('button', { name: '打开 notes.md 的操作菜单' }).click()
+    await page.getByRole('menuitem', { name: '用此文档问答' }).click()
+    const ask = page.getByRole('dialog', { name: '用此文档问答' })
+    await expect(ask).toContainText('资料库 B / notes.md')
+    await ask.getByRole('button', { name: '使用此文档' }).click()
+    await expect(chatScope).toHaveAccessibleName(/notes\.md/)
+    await expect(chatInput).toHaveValue('浏览时保留的聊天草稿')
+
+    expect(unexpectedRequests).toEqual([])
+  })
+
+  test('历史会话初始化完成后才能从知识库确认文档范围', async ({ page }) => {
+    const unexpectedRequests = await installKnowledgeApiMocks(page)
+    const original = {
+      id: 'conversation-initial', title: '初始会话', knowledgeBaseId: 'kb-beta', documentId: '',
+      knowledgeScope: 'selected', scopeVersion: 1, createdAt: timestamp, updatedAt: timestamp, messageCount: 1,
+    }
+    let releaseHistory!: () => void
+    const pendingHistory = new Promise<void>((resolve) => { releaseHistory = resolve })
+    await page.route('**/api/conversations', (route) => respondJson(route, { items: [original] }))
+    await page.route('**/api/conversations/conversation-initial', async (route) => {
+      await pendingHistory
+      await respondJson(route, {
+        ...original,
+        messages: [{ id: 'message-initial', role: 'user', content: '已加载的历史消息', createdAt: timestamp }],
+      })
+    })
+    await page.goto('/')
+    const navigation = page.locator('.app-rail-nav')
+    await navigation.getByRole('button', { name: '知识库', exact: true }).click()
+    const alpha = page.locator('.kb-doc-item').filter({ hasText: 'alpha.pdf' })
+    await alpha.getByRole('button', { name: '打开 alpha.pdf 的操作菜单' }).click()
+    await page.getByRole('menuitem', { name: '用此文档问答' }).click()
+    await expect(page.getByText('正在加载会话，请稍后再试。')).toBeVisible()
+    await expect(page.getByRole('dialog', { name: '用此文档问答' })).toHaveCount(0)
+
+    releaseHistory()
+    await navigation.getByRole('button', { name: '聊天', exact: true }).click()
+    await expect(page.getByText('已加载的历史消息', { exact: true })).toBeVisible()
+    await navigation.getByRole('button', { name: '知识库', exact: true }).click()
+    await page.locator('.kb-rail-item').filter({ hasText: '资料库 A' }).click()
+    await alpha.getByRole('button', { name: '打开 alpha.pdf 的操作菜单' }).click()
+    await page.getByRole('menuitem', { name: '用此文档问答' }).click()
+    await page.getByRole('dialog', { name: '用此文档问答' }).getByRole('button', { name: '在新会话中使用' }).click()
+    await expect(page.getByRole('button', { name: /^选择检索范围/ })).toHaveAccessibleName(/alpha\.pdf/)
+    expect(unexpectedRequests).toEqual([])
+  })
+
+  test('删除聊天目标文档保留原会话，显式选择普通聊天后可发送', async ({ page }) => {
+    const unexpectedRequests = await installKnowledgeApiMocks(page)
+    const original = {
+      id: 'conversation-alpha', title: '原文档会话', knowledgeBaseId: 'kb-alpha', documentId: 'doc-alpha',
+      knowledgeScope: 'selected', scopeVersion: 1, createdAt: timestamp, updatedAt: timestamp, messageCount: 1,
+    }
+    await page.route('**/api/conversations', (route) => respondJson(route, { items: [original] }))
+    await page.route('**/api/conversations/conversation-alpha', (route) => respondJson(route, {
+      ...original,
+      messages: [{ id: 'message-alpha', role: 'user', content: '原文档问题', createdAt: timestamp }],
+    }))
+    await page.route('**/api/knowledge-bases/kb-alpha/documents/doc-alpha', (route) => {
+      expect(route.request().method()).toBe('DELETE')
+      return respondJson(route, {})
+    })
+    await page.route(/\/v1\/chat\/completions(?:\/stream)?$/, (route) => {
+      expect(route.request().postDataJSON()).toMatchObject({
+        knowledgeScope: 'none', knowledgeBaseId: '', documentId: '',
+      })
+      if (route.request().url().endsWith('/stream')) {
+        return route.fulfill({
+          contentType: 'text/event-stream', body: 'event: done\ndata: {"content":"普通聊天已回复"}\n\n',
+        })
+      }
+      return respondJson(route, { choices: [{ message: { role: 'assistant', content: '普通聊天已回复' } }] })
+    })
+    await page.goto('/')
+    const chatScope = page.getByRole('button', { name: /^选择检索范围/ })
+    const chatInput = page.getByPlaceholder('输入您的问题', { exact: false })
+    const send = page.getByRole('button', { name: '发送消息' })
+    await expect(chatScope).toHaveAccessibleName(/alpha\.pdf/)
+    await chatInput.fill('待确认的原文档草稿')
+
+    const navigation = page.locator('.app-rail-nav')
+    await navigation.getByRole('button', { name: '知识库', exact: true }).click()
+    const row = page.locator('.kb-doc-item').filter({ hasText: 'alpha.pdf' })
+    await row.getByRole('button', { name: '打开 alpha.pdf 的操作菜单' }).click()
+    await page.getByRole('menuitem', { name: '删除文档' }).click()
+    await page.getByRole('button', { name: '确认删除', exact: true }).click()
+    await expect(row).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '检索测试范围：全部文档' })).toBeVisible()
+
+    await navigation.getByRole('button', { name: '聊天', exact: true }).click()
+    await expect(chatScope).toHaveAccessibleName(/资料已不可用/)
+    await expect(page.getByText('原文档问题', { exact: true })).toBeVisible()
+    await expect(chatInput).toHaveValue('待确认的原文档草稿')
+    await expect(send).toBeDisabled()
+
+    await chatScope.click()
+    const picker = page.getByRole('dialog', { name: '选择检索范围' })
+    await picker.getByRole('radio', { name: '普通聊天' }).check()
+    await picker.getByRole('button', { name: '在新会话中使用' }).click()
+    await expect(chatScope).toHaveAccessibleName(/普通聊天/)
+    await chatInput.fill('新的普通聊天问题')
+    await expect(send).toBeEnabled()
+    await send.click()
+    await expect(page.getByText('普通聊天已回复', { exact: true })).toBeVisible()
+
+    await page.getByRole('button', { name: /原文档会话.*1 条消息/ }).click()
+    await expect(chatInput).toHaveValue('待确认的原文档草稿')
+    await expect(send).toBeDisabled()
+    expect(unexpectedRequests).toEqual([])
+  })
+
+  test('390×844 首屏可完整看到文档搜索和第一条文件名', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const unexpectedRequests = await installKnowledgeApiMocks(page)
+    await page.goto('/')
+    await page.locator('.app-rail-nav').getByRole('button', { name: '知识库' }).click()
+
+    await expect(page.getByRole('searchbox', { name: '搜索文档' })).toBeInViewport({ ratio: 1 })
+    await expect(page.locator('.kb-doc-name').first()).toHaveText('alpha.pdf')
+    await expect(page.locator('.kb-doc-name').first()).toBeInViewport({ ratio: 1 })
+    const documentToolbar = page.locator('.kb-workspace-primary-nav').filter({
+      has: page.getByRole('tab', { name: '文档', exact: true }),
+    })
+    await expect(documentToolbar.getByRole('button', { name: '上传' })).toBeInViewport({ ratio: 1 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
     expect(unexpectedRequests).toEqual([])
   })
 })

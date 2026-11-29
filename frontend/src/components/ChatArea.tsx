@@ -17,6 +17,8 @@ interface ChatAreaProps {
   sidebarOpen: boolean
   mobileSidebarOpen: boolean
   onOpenMobileSidebar: () => void
+  onOpenScope?: () => void
+  scopeUnavailable: boolean
   activeConversation: Conversation
   selectedKnowledgeBase: KnowledgeBase | null
   selectedDocument: DocumentItem | null
@@ -65,6 +67,8 @@ const ChatArea: React.FC<ChatAreaProps> = ({
   sidebarOpen,
   mobileSidebarOpen,
   onOpenMobileSidebar,
+  onOpenScope,
+  scopeUnavailable,
   activeConversation,
   selectedKnowledgeBase,
   selectedDocument,
@@ -95,7 +99,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
 
-  const canSend = inputValue.trim().length > 0 && !(enforceSingleFlight && isGlobalGenerating)
+  const canSend = inputValue.trim().length > 0 && !scopeUnavailable && !(enforceSingleFlight && isGlobalGenerating)
 
   const hasMessages = activeConversation.messages.length > 0
 
@@ -128,29 +132,19 @@ const ChatArea: React.FC<ChatAreaProps> = ({
   const canUseMessageActions = !isGlobalGenerating
   const canExportConversation = Boolean(onExportConversation) && hasUserMessages && !isGlobalGenerating
 
-  const scopeText = selectedDocument
-    ? `文档问答：${selectedDocument.name}`
-    : selectedKnowledgeBase
-      ? `知识库问答：${selectedKnowledgeBase.name}`
-      : '未选择知识库'
   const legacyScope = activeConversation.scopeVersion < 1
-  const knowledgeBaseBadgeText = legacyScope
-    ? '历史会话'
-    : selectedKnowledgeBase?.name ?? '未选择知识库'
-  const retrievalScopeText = legacyScope
-    ? '范围不可信'
-    : selectedDocument
-      ? `文档：${selectedDocument.name}`
-      : selectedKnowledgeBase
-        ? '全部文档'
-        : '未选择范围'
+  const searchesAll = activeConversation.knowledgeScope === 'all'
+  const sourceScopeText = selectedDocument
+    ? `文档问答：${selectedDocument.name}`
+    : selectedKnowledgeBase ? `知识库问答：${selectedKnowledgeBase.name}` : '普通聊天'
+  const scopeText = scopeUnavailable
+    ? '资料已不可用，请重新选择'
+    : legacyScope
+      ? '历史会话 · 检索范围未记录'
+      : searchesAll ? '全部知识库' : sourceScopeText
   const retrievalScopeTitle = legacyScope
     ? '历史会话仅供查看：生成时的检索范围未记录，当前选择不适用于这些消息'
-    : selectedDocument
-      ? `当前检索范围：单独文档「${selectedDocument.name}」`
-      : selectedKnowledgeBase
-        ? `当前检索范围：知识库「${selectedKnowledgeBase.name}」的全部文档`
-        : '当前检索范围：未选择'
+    : `当前检索范围：${scopeText}`
 
   const activeModeModel =
     chatMode === 'think'
@@ -159,7 +153,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({
 
   const handleSubmit = async () => {
     const content = inputValue.trim()
-    if (!content || isLoading) {
+    if (!content || isLoading || scopeUnavailable) {
       return
     }
 
@@ -257,9 +251,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({
 
           <div className="chat-context-summary" title={retrievalScopeTitle}>
             <ChatIcon name="database" />
-            <span>{knowledgeBaseBadgeText}</span>
-            <span className="chat-context-separator">/</span>
-            <span>{retrievalScopeText}</span>
+            <span>{scopeText}</span>
           </div>
 
           <div className="chat-topbar-right">
@@ -306,20 +298,22 @@ const ChatArea: React.FC<ChatAreaProps> = ({
           <div className="welcome-message">
             <span className="welcome-mark"><AppIcon name="sparkles" size={22} /></span>
             <h2>开始本地对话</h2>
-            <p>选择知识范围后直接提问，回答与引用会保留在当前会话中。</p>
-            <div className="prompt-list">
+            <p>{selectedKnowledgeBase || searchesAll
+              ? '回答与引用会保留在当前会话中。'
+              : '直接输入问题，或选择知识库后针对资料提问。'}</p>
+            {(selectedKnowledgeBase || searchesAll) && <div className="prompt-list">
               {suggestedPrompts.map((prompt) => (
                 <button
                   key={prompt}
                   type="button"
                   className="prompt-chip"
-                  disabled={enforceSingleFlight && isGlobalGenerating}
+                  disabled={scopeUnavailable || (enforceSingleFlight && isGlobalGenerating)}
                   onClick={() => { void onSendMessage(prompt, false) }}
                 >
                   {prompt}
                 </button>
               ))}
-            </div>
+            </div>}
           </div>
         ) : (
           activeConversation.messages.map((message, index) => {
@@ -333,6 +327,7 @@ const ChatArea: React.FC<ChatAreaProps> = ({
               canUseMessageActions && activeConversation.messages.length > 1
             const canRegenerateMessage =
               canUseMessageActions &&
+              !scopeUnavailable &&
               message.role === 'assistant' &&
               previousMessage?.role === 'user'
 
@@ -366,13 +361,19 @@ const ChatArea: React.FC<ChatAreaProps> = ({
 
       <div className="input-area">
         <div className="input-context-row">
-          <span className="input-context-icon">
-            <ChatIcon name="database" />
-          </span>
-          <span className="input-context-text">{scopeText}</span>
-          {selectedDocument && (
-            <span className="input-context-badge">文档</span>
-          )}
+          <button
+            aria-haspopup="dialog"
+            aria-label={`选择检索范围，当前：${scopeText}`}
+            className={`chat-scope-trigger${scopeUnavailable ? ' chat-scope-trigger--unavailable' : ''}`}
+            disabled={!onOpenScope}
+            onClick={onOpenScope}
+            title={onOpenScope ? scopeText : '正在加载检索范围'}
+            type="button"
+          >
+            <span className="input-context-icon"><ChatIcon name="database" /></span>
+            <span className="input-context-text">{scopeText}</span>
+            <AppIcon name="chevronDown" size={14} />
+          </button>
         </div>
         <div className="input-container">
           <div className="input-mode-compact">

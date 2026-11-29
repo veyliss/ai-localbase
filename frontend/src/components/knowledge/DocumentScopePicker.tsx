@@ -126,11 +126,11 @@ const DocumentScopePicker: React.FC<DocumentScopePickerProps> = ({
 
   return (
     <div className={`kb-document-scope-picker${open ? ' kb-document-scope-picker--open' : ''}`} ref={pickerRef}>
-      <span className="kb-document-scope-label">检索范围</span>
+      <span className="kb-document-scope-label">检索测试范围</span>
       <button
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={`检索范围：${selectedDocument?.name ?? '全部文档'}`}
+        aria-label={`检索测试范围：${selectedDocument?.name ?? '全部文档'}`}
         className="kb-document-scope-trigger"
         onClick={togglePicker}
         onKeyDown={(event) => {
@@ -147,7 +147,7 @@ const DocumentScopePicker: React.FC<DocumentScopePickerProps> = ({
       </button>
 
       {open && (
-        <div aria-label="选择检索范围" className="kb-document-scope-popover" role="dialog">
+        <div aria-label="选择检索测试范围" className="kb-document-scope-popover" role="dialog">
           <div className="kb-document-scope-search">
             <AppIcon name="search" size={15} />
             <input
@@ -155,7 +155,7 @@ const DocumentScopePicker: React.FC<DocumentScopePickerProps> = ({
               aria-autocomplete="list"
               aria-controls={listboxId}
               aria-expanded="true"
-              aria-label="搜索检索范围中的文档"
+              aria-label="搜索测试范围中的文档"
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={handleSearchKeyDown}
               placeholder="输入文件名搜索"
@@ -189,7 +189,7 @@ const DocumentScopePicker: React.FC<DocumentScopePickerProps> = ({
               <span className="kb-document-scope-option-icon"><AppIcon name="book" size={16} /></span>
               <span className="kb-document-scope-option-copy">
                 <strong>全部文档</strong>
-                <small>在当前知识库的全部资料中检索</small>
+                <small>在当前知识库的全部资料中运行检索测试</small>
               </span>
               {!selectedDocumentId && <AppIcon className="kb-document-scope-check" name="check" size={15} />}
             </button>

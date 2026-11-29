@@ -1,0 +1,63 @@
+.chat-mobile-sessions {
+  display: none;
+}
+
+.app-navigation.context-closed .conversation-sidebar {
+  visibility: hidden;
+}
+
+@media (max-width: 768px) {
+  .chat-topbar-left {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .chat-mobile-sessions,
+  .conversation-drawer-close {
+    display: inline-flex;
+    min-height: 36px;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--surface-primary);
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  .app-navigation.mobile-conversations-open.workspace-chat::before {
+    content: none;
+  }
+
+  .mobile-conversations-open .app-rail {
+    visibility: hidden;
+  }
+
+  .mobile-conversations-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(16, 20, 18, 0.58);
+    pointer-events: auto;
+  }
+
+  .mobile-conversations-open .conversation-sidebar {
+    bottom: 0;
+  }
+
+  .conversation-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .conversation-header-actions .conversation-create-button {
+    width: auto;
+    gap: 5px;
+    padding: 0 8px;
+  }
+}

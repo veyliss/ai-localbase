@@ -86,17 +86,16 @@ export const useModalFocusTrap = <T extends HTMLElement>(
 
     const animationFrame = window.requestAnimationFrame(focusFirstAvailable)
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isTopModal()) return
+    const handleEscape = (event: KeyboardEvent) => {
+      if (!isTopModal() || event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !onClose) return
 
-      if (event.key === 'Escape' && onClose) {
-        event.preventDefault()
-        event.stopPropagation()
-        onClose()
-        return
-      }
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+    }
 
-      if (event.key !== 'Tab') return
+    const handleTab = (event: KeyboardEvent) => {
+      if (!isTopModal() || event.key !== 'Tab') return
 
       const focusableElements = getFocusableElements(modalElement)
       if (focusableElements.length === 0) {
@@ -127,12 +126,14 @@ export const useModalFocusTrap = <T extends HTMLElement>(
       focusFirstAvailable()
     }
 
-    document.addEventListener('keydown', handleKeyDown, true)
+    document.addEventListener('keydown', handleTab, true)
+    document.addEventListener('keydown', handleEscape)
     document.addEventListener('focusin', handleFocusIn, true)
 
     return () => {
       window.cancelAnimationFrame(animationFrame)
-      document.removeEventListener('keydown', handleKeyDown, true)
+      document.removeEventListener('keydown', handleTab, true)
+      document.removeEventListener('keydown', handleEscape)
       document.removeEventListener('focusin', handleFocusIn, true)
 
       const stackIndex = modalStack.lastIndexOf(modalId)

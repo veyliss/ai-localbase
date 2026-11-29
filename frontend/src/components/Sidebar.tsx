@@ -1,16 +1,19 @@
-import React, { useMemo, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import type { Conversation, WorkspaceView } from '../App'
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap'
 import AppIcon from './common/AppIcon'
 import ThemeToggle from './common/ThemeToggle'
 
 interface SidebarProps {
   isOpen: boolean
+  mobileDrawerOpen: boolean
+  onCloseMobileDrawer: () => void
   onToggle: () => void
   activeWorkspace: WorkspaceView
   onChangeWorkspace: (workspace: WorkspaceView) => void
   conversations: Conversation[]
   activeConversationId: string | null
-  onSelectConversation: (conversationId: string) => void
+  onSelectConversation: (conversationId: string) => Promise<boolean>
   onCreateConversation: () => void
   onRenameConversation: (conversationId: string, title: string) => void
   onDeleteConversation: (conversationId: string) => void
@@ -36,6 +39,8 @@ const workspaceItems: Array<{
 
 const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
+  mobileDrawerOpen,
+  onCloseMobileDrawer,
   onToggle,
   activeWorkspace,
   onChangeWorkspace,
@@ -52,6 +57,13 @@ const Sidebar: React.FC<SidebarProps> = ({
   const [isComposingTitle, setIsComposingTitle] = useState(false)
   const [conversationFilter, setConversationFilter] = useState('')
   const [emptyGroupOpen, setEmptyGroupOpen] = useState(false)
+  const navigationRef = useRef<HTMLElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
+  useModalFocusTrap(navigationRef, {
+    enabled: mobileDrawerOpen,
+    initialFocusRef: closeButtonRef,
+    onClose: onCloseMobileDrawer,
+  })
 
   const filteredConversations = useMemo(() => {
     const query = conversationFilter.trim().toLowerCase()
@@ -111,8 +123,11 @@ const Sidebar: React.FC<SidebarProps> = ({
                 if (isComposingTitle || event.nativeEvent.isComposing) return
                 if (event.key === 'Enter') finishRename(conversation)
                 if (event.key === 'Escape') {
+                  const menuTrigger = event.currentTarget.closest('.conversation-item-row')
+                    ?.querySelector<HTMLButtonElement>('.conversation-menu-trigger')
                   setEditingConversationId(null)
                   setEditingTitle(conversation.title)
+                  window.requestAnimationFrame(() => menuTrigger?.focus())
                 }
               }}
               onBlur={() => finishRename(conversation)}
@@ -125,12 +140,11 @@ const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             className={`conversation-item ${isActive ? 'active' : ''}`}
-            onClick={() => {
+            onClick={async () => {
               setMenuConversationId(null)
               setEditingConversationId(null)
-              onSelectConversation(conversation.id)
-              if (window.innerWidth <= 768) {
-                onToggle()
+              if (await onSelectConversation(conversation.id) && mobileDrawerOpen) {
+                onCloseMobileDrawer()
               }
             }}
           >
@@ -197,10 +211,11 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside
-      className={`app-navigation ${isOpen ? 'context-open' : 'context-closed'} workspace-${activeWorkspace}`}
+      className={`app-navigation ${isOpen ? 'context-open' : 'context-closed'} workspace-${activeWorkspace}${mobileDrawerOpen ? ' mobile-conversations-open' : ''}`}
       aria-label="应用导航"
+      ref={navigationRef}
     >
-      <div className="app-rail">
+      <div className="app-rail" aria-hidden={mobileDrawerOpen || undefined}>
         <div className="app-brand-mark" title="AI LocalBase">
           <AppIcon name="database" size={20} />
           <span className="sr-only">AI LocalBase</span>
@@ -240,22 +255,49 @@ const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </div>
 
+      {mobileDrawerOpen && (
+        <div aria-hidden="true" className="mobile-conversations-backdrop" onClick={onCloseMobileDrawer} />
+      )}
       {activeWorkspace === 'chat' && (
-        <section className="conversation-sidebar" aria-hidden={!isOpen}>
+        <section
+          aria-hidden={!isOpen}
+          aria-labelledby="conversation-sidebar-title"
+          aria-modal={mobileDrawerOpen || undefined}
+          className="conversation-sidebar"
+          id="conversation-sidebar"
+          role={mobileDrawerOpen ? 'dialog' : undefined}
+        >
           <header className="conversation-sidebar-header">
             <div>
               <span className="conversation-sidebar-kicker">AI LocalBase</span>
-              <h1>会话</h1>
+              <h1 id="conversation-sidebar-title">会话</h1>
             </div>
-            <button
-              type="button"
-              className="conversation-create-button"
-              onClick={onCreateConversation}
-              aria-label="新建会话"
-              title="新建会话"
-            >
-              <AppIcon name="plus" size={18} />
-            </button>
+            <div className="conversation-header-actions">
+              <button
+                type="button"
+                className="conversation-create-button"
+                onClick={() => {
+                  onCreateConversation()
+                  if (mobileDrawerOpen) onCloseMobileDrawer()
+                }}
+                aria-label="新建会话"
+                title="新建会话"
+              >
+                <AppIcon name="plus" size={18} />
+                {mobileDrawerOpen && <span>新建会话</span>}
+              </button>
+              {mobileDrawerOpen && (
+                <button
+                  aria-label="关闭会话"
+                  className="conversation-drawer-close"
+                  onClick={onCloseMobileDrawer}
+                  ref={closeButtonRef}
+                  type="button"
+                >
+                  <AppIcon name="x" size={20} />
+                </button>
+              )}
+            </div>
           </header>
 
           <label className="conversation-search">

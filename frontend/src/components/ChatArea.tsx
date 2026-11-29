@@ -15,6 +15,8 @@ import AppIcon, { type AppIconName } from './common/AppIcon'
 
 interface ChatAreaProps {
   sidebarOpen: boolean
+  mobileSidebarOpen: boolean
+  onOpenMobileSidebar: () => void
   activeConversation: Conversation
   selectedKnowledgeBase: KnowledgeBase | null
   selectedDocument: DocumentItem | null
@@ -61,6 +63,8 @@ const ChatIcon: React.FC<{ name: ChatIconName }> = ({ name }) => {
 
 const ChatArea: React.FC<ChatAreaProps> = ({
   sidebarOpen,
+  mobileSidebarOpen,
+  onOpenMobileSidebar,
   activeConversation,
   selectedKnowledgeBase,
   selectedDocument,
@@ -220,6 +224,17 @@ const ChatArea: React.FC<ChatAreaProps> = ({
       <div className="chat-topbar">
         <div className="chat-topbar-main">
           <div className="chat-topbar-left">
+            <button
+              aria-controls="conversation-sidebar"
+              aria-expanded={mobileSidebarOpen}
+              aria-haspopup="dialog"
+              className="chat-mobile-sessions"
+              onClick={onOpenMobileSidebar}
+              type="button"
+            >
+              <AppIcon name="panelOpen" size={17} />
+              会话
+            </button>
             {editingTitle ? (
               <input
                 className="chat-topbar-title-input"

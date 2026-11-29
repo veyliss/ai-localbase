@@ -58,6 +58,134 @@ const installChatMocks = async (page: Page, messageCount: number, failSecondSend
 }
 
 test.describe('聊天工作区回归', () => {
+  test('迟到的历史详情不会切换到已删除的会话', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const { conversation } = await installChatMocks(page, 2)
+    let releaseHistory!: () => void
+    const pendingHistory = new Promise<void>((resolve) => { releaseHistory = resolve })
+    const otherUrl = '**/api/conversations/other-conversation'
+    await page.route(otherUrl, async (route) => {
+      if (route.request().method() === 'DELETE') {
+        await route.fulfill({ json: {} })
+        return
+      }
+      await pendingHistory
+      await route.fulfill({ json: {
+        ...conversation, id: 'other-conversation', title: '其他会话',
+        knowledgeBaseId: '', knowledgeScope: 'none',
+        messages: [{ id: 'other-message', role: 'assistant', content: '已删除的历史消息', createdAt: timestamp }],
+      } })
+    })
+    await page.goto('/')
+    await expect(page.getByText('原消息 2', { exact: true })).toBeVisible()
+    const drawer = page.getByRole('dialog', { name: '会话', exact: true })
+    const toggle = page.getByRole('button', { name: '会话', exact: true })
+    await toggle.click()
+    const row = drawer.locator('.conversation-item-row').filter({ hasText: '其他会话' })
+    const request = page.waitForRequest((entry) => entry.url().endsWith('/other-conversation') && entry.method() === 'GET')
+    await row.getByRole('button', { name: /其他会话/ }).click()
+    await request
+
+    page.once('dialog', (dialog) => dialog.accept())
+    await row.getByRole('button', { name: '打开会话菜单' }).click()
+    await row.getByRole('button', { name: '删除', exact: true }).click()
+    await expect(row).toHaveCount(0)
+
+    const response = page.waitForResponse((entry) => entry.url().endsWith('/other-conversation') && entry.request().method() === 'GET')
+    releaseHistory()
+    await (await response).finished()
+    await drawer.getByRole('button', { name: '关闭会话' }).click()
+    await expect(page.locator('.chat-topbar-title')).toHaveText('原会话')
+    await expect(page.locator('.chat-context-summary')).toHaveAttribute('title', /合成知识库/)
+  })
+
+  test('迟到的会话删除保留期间新建的会话和草稿', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await installChatMocks(page, 2)
+    let releaseDeletion!: () => void
+    const pendingDeletion = new Promise<void>((resolve) => { releaseDeletion = resolve })
+    await page.route('**/api/conversations/other-conversation', async (route) => {
+      await pendingDeletion
+      await route.fulfill({ json: {} })
+    })
+    await page.goto('/')
+    await expect(page.getByText('原消息 2', { exact: true })).toBeVisible()
+    const toggle = page.getByRole('button', { name: '会话', exact: true })
+    const drawer = page.getByRole('dialog', { name: '会话', exact: true })
+    await toggle.click()
+    const row = drawer.locator('.conversation-item-row').filter({ hasText: '其他会话' })
+    const request = page.waitForRequest((entry) => entry.url().endsWith('/other-conversation') && entry.method() === 'DELETE')
+    page.once('dialog', (dialog) => dialog.accept())
+    await row.getByRole('button', { name: '打开会话菜单' }).click()
+    await row.getByRole('button', { name: '删除', exact: true }).click()
+    await request
+    await drawer.getByRole('button', { name: '新建会话' }).click()
+    const input = page.getByPlaceholder('输入您的问题', { exact: false })
+    await input.fill('删除等待期间的草稿')
+    await toggle.click()
+    releaseDeletion()
+    await expect(row).toHaveCount(0)
+    await expect(drawer.locator('.conversation-item.active')).toContainText('新的对话')
+    await drawer.getByRole('button', { name: '关闭会话' }).click()
+    await expect(input).toHaveValue('删除等待期间的草稿')
+  })
+
+  test('手机会话抽屉保留草稿，加载成功后关闭并跨断点复位', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const { conversation } = await installChatMocks(page, 2)
+    let failHistory = true
+    await page.route('**/api/conversations/other-conversation', (route) => failHistory
+      ? route.fulfill({ status: 500, json: { error: '合成历史错误' } })
+      : route.fulfill({ json: {
+          ...conversation,
+          id: 'other-conversation',
+          title: '其他会话',
+          messageCount: 1,
+          messages: [{ id: 'other-message', role: 'assistant', content: '其他历史消息', createdAt: timestamp }],
+        } }))
+    await page.goto('/')
+    await expect(page.getByText('原消息 2', { exact: true })).toBeVisible()
+    const input = page.getByPlaceholder('输入您的问题', { exact: false })
+    await input.fill('留在原会话的草稿')
+    const toggle = page.getByRole('button', { name: '会话', exact: true })
+    const drawer = page.getByRole('dialog', { name: '会话', exact: true })
+
+    await toggle.click()
+    await expect(drawer.getByRole('button', { name: '关闭会话' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveCount(0)
+    await expect(toggle).toBeFocused()
+
+    await toggle.click()
+    const other = drawer.getByRole('button', { name: /其他会话.*条消息/ })
+    await other.click()
+    await expect(page.getByText(/加载会话失败.*合成历史错误/)).toBeVisible()
+    await expect(drawer).toBeVisible()
+    failHistory = false
+    await other.click()
+    await expect(drawer).toHaveCount(0)
+    await expect(page.getByText('其他历史消息')).toBeVisible()
+
+    await toggle.click()
+    await drawer.getByRole('button', { name: /原会话.*2 条消息/ }).click()
+    await expect(input).toHaveValue('留在原会话的草稿')
+    await toggle.click()
+    await drawer.getByRole('button', { name: '新建会话' }).click()
+    await expect(drawer).toHaveCount(0)
+    await expect(input).toHaveValue('')
+    await expect(page.locator('.chat-topbar-title')).toHaveText('新的对话')
+
+    await toggle.click()
+    await expect(drawer).toBeVisible()
+    await page.setViewportSize({ width: 900, height: 844 })
+    await expect(drawer).toHaveCount(0)
+    await expect(page.locator('.mobile-conversations-backdrop')).toHaveCount(0)
+    await input.fill('跨断点后的草稿')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(input).toHaveValue('跨断点后的草稿')
+  })
+
   for (const messageCount of [0, 1, 3]) {
     test(`范围冲突后原会话保留 ${messageCount} 条消息`, async ({ page }) => {
       const { conversation, requests } = await installChatMocks(page, messageCount)

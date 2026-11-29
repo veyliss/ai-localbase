@@ -430,6 +430,22 @@ function AppContent() {
   const directoryUploadCancelRef = useRef(false)
   const chatAbortControllerRef = useRef<AbortController | null>(null)
   const activeChatRequestRef = useRef<{ requestId: string; conversationId: string } | null>(null)
+  const pendingConversationSelection = useRef<{ conversationId: string } | null>(null)
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 768px)').matches)
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 768px)')
+    const handleChange = () => {
+      setIsMobile(media.matches)
+      if (!media.matches) setMobileSidebarOpen(false)
+    }
+    media.addEventListener('change', handleChange)
+    return () => media.removeEventListener('change', handleChange)
+  }, [])
+
+  const closeMobileSidebar = useCallback(() => setMobileSidebarOpen(false), [])
+
 
   const [config, setConfig] = useState<AppConfig>(createDefaultAppConfig)
 
@@ -501,6 +517,13 @@ function AppContent() {
       conversations[0],
     [activeConversationId, conversations],
   )
+
+  useLayoutEffect(() => {
+    if (!activeConversationId || activeConversationId === activeConversation.id) return
+    setActiveConversationId(activeConversation.id)
+    setSelectedKnowledgeBaseId(activeConversation.knowledgeBaseId || null)
+    setSelectedDocumentId(activeConversation.documentId || null)
+  }, [activeConversation, activeConversationId, setActiveConversationId, setSelectedKnowledgeBaseId, setSelectedDocumentId])
 
   const [conversationDrafts, setConversationDrafts] = useState<Record<string, string>>({})
   // Bootstrap replaces its temporary conversation once the saved history loads.
@@ -582,6 +605,7 @@ function AppContent() {
       return
     }
 
+    pendingConversationSelection.current = null
     setSelectedKnowledgeBaseId(knowledgeBaseId || null)
     setSelectedDocumentId(documentId || null)
 
@@ -609,6 +633,7 @@ function AppContent() {
   }
 
   const handleCreateConversation = () => {
+    pendingConversationSelection.current = null
     const conversation = createEmptyConversation(
       selectedKnowledgeBaseId ?? '',
       selectedDocumentId ?? '',
@@ -619,6 +644,7 @@ function AppContent() {
   }
 
   const handleSelectConversation = async (conversationId: string) => {
+    pendingConversationSelection.current = null
     const existingConversation = conversations.find((conversation) => conversation.id === conversationId)
     if (
       existingConversation?.localOnly ||
@@ -627,11 +653,14 @@ function AppContent() {
       setActiveConversationId(conversationId)
       setSelectedKnowledgeBaseId(existingConversation.knowledgeBaseId || null)
       setSelectedDocumentId(existingConversation.documentId || null)
-      return
+      return true
     }
 
+    const selection = { conversationId }
+    pendingConversationSelection.current = selection
     try {
       const loadedConversation = await fetchConversationDetail(conversationId)
+      if (pendingConversationSelection.current !== selection) return false
       setConversations((prev) =>
         prev.map((conversation) =>
           conversation.id === conversationId ? loadedConversation : conversation,
@@ -640,10 +669,15 @@ function AppContent() {
       setActiveConversationId(conversationId)
       setSelectedKnowledgeBaseId(loadedConversation.knowledgeBaseId || null)
       setSelectedDocumentId(loadedConversation.documentId || null)
+      return true
     } catch (error) {
+      if (pendingConversationSelection.current !== selection) return false
       const message =
         error instanceof Error ? error.message : '加载会话失败，请稍后重试。'
-      window.alert(`加载会话失败：${message}`)
+      showToast('error', `加载会话失败：${message}`)
+      return false
+    } finally {
+      if (pendingConversationSelection.current === selection) pendingConversationSelection.current = null
     }
   }
 
@@ -711,28 +745,17 @@ function AppContent() {
         await deleteConversation(conversationId)
       }
 
-      const remainingConversations = conversations.filter(
-        (conversation) => conversation.id !== conversationId,
-      )
-      const fallbackConversation =
-        remainingConversations[0] ??
-        (() => {
-          const conversation = createEmptyConversation(
-            selectedKnowledgeBaseId ?? '',
-            selectedDocumentId ?? '',
-          )
-          return conversation
-        })()
-
-      setConversations(
-        remainingConversations.length > 0 ? remainingConversations : [fallbackConversation],
-      )
-
-      if (activeConversationId === conversationId) {
-        setActiveConversationId(fallbackConversation.id)
-        setSelectedKnowledgeBaseId(fallbackConversation.knowledgeBaseId || null)
-        setSelectedDocumentId(fallbackConversation.documentId || null)
+      if (pendingConversationSelection.current?.conversationId === conversationId) {
+        pendingConversationSelection.current = null
       }
+      const fallbackConversation = createEmptyConversation(
+        targetConversation.knowledgeBaseId,
+        targetConversation.documentId,
+      )
+      setConversations((current) => {
+        const remaining = current.filter((conversation) => conversation.id !== conversationId)
+        return remaining.length > 0 ? remaining : [fallbackConversation]
+      })
     } catch (error) {
       const message =
         error instanceof Error ? error.message : '删除会话失败，请稍后重试。'
@@ -1977,6 +2000,8 @@ function AppContent() {
   }
 
   const handleChangeWorkspace = (workspace: WorkspaceView) => {
+    if (workspace === activeWorkspace) return
+    closeMobileSidebar()
     setActiveWorkspace(workspace)
   }
 
@@ -1997,6 +2022,8 @@ function AppContent() {
     setActiveWorkspace('knowledge')
   }
 
+  const conversationSidebarOpen = isMobile ? mobileSidebarOpen : sidebarOpen
+
   if (!authCheckDone) {
     return <Login checkingConnection />
   }
@@ -2010,11 +2037,13 @@ function AppContent() {
       <LoadingBar loading={globalLoading} />
       <div
         className={`chat-page workspace-${activeWorkspace} ${
-          activeWorkspace === 'chat' && sidebarOpen ? 'context-open' : 'context-closed'
+          activeWorkspace === 'chat' && conversationSidebarOpen ? 'context-open' : 'context-closed'
         }`}
       >
         <Sidebar
-          isOpen={sidebarOpen}
+          isOpen={conversationSidebarOpen}
+          mobileDrawerOpen={isMobile && mobileSidebarOpen && activeWorkspace === 'chat'}
+          onCloseMobileDrawer={closeMobileSidebar}
           onToggle={() => setSidebarOpen((current) => !current)}
           activeWorkspace={activeWorkspace}
           onChangeWorkspace={handleChangeWorkspace}
@@ -2028,7 +2057,9 @@ function AppContent() {
 
         {activeWorkspace === 'chat' && (
           <ChatArea
-            sidebarOpen={sidebarOpen}
+            sidebarOpen={conversationSidebarOpen}
+            mobileSidebarOpen={isMobile && mobileSidebarOpen}
+            onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
             activeConversation={activeConversation}
             selectedKnowledgeBase={selectedKnowledgeBase}
             selectedDocument={selectedDocument}

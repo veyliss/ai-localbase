@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"ai-localbase/eval/report"
@@ -63,8 +64,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 func renderMarkdown(comparison report.ReportComparison, baselinePath, candidatePath string) string {
 	var builder strings.Builder
 	builder.WriteString("# RAG Baseline 对比\n\n")
-	builder.WriteString(fmt.Sprintf("- 基线：`%s`（%s）\n", baselinePath, comparison.BaselineRunID))
-	builder.WriteString(fmt.Sprintf("- 候选：`%s`（%s）\n\n", candidatePath, comparison.CandidateRunID))
+	builder.WriteString(fmt.Sprintf("- 基线：`%s`（%s）\n", filepath.Base(baselinePath), comparison.BaselineRunID))
+	builder.WriteString(fmt.Sprintf("- 候选：`%s`（%s）\n\n", filepath.Base(candidatePath), comparison.CandidateRunID))
 	if !comparison.Comparable || len(comparison.Metrics) == 0 || len(comparison.Reasons) > 0 {
 		builder.WriteString("## 无法比较\n\n")
 		for _, reason := range comparison.Reasons {

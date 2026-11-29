@@ -3,9 +3,16 @@
 .claude
 .DS_Store
 
-.env
-.env.*
-!.env.example
+**/.env
+**/.env.*
+**/.aws
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.ppk
+**/id_rsa
+**/id_ed25519
 
 frontend/node_modules
 frontend/dist
@@ -18,17 +25,21 @@ backend/main
 backend/dist
 backend/eval/results
 backend/eval/data
+backend/eval/fixtures
 backend/internal/router/data
 
-qdrant_storage
+**/qdrant_storage
 data
 plans
 
-*.db
-*.db-*
-*.sqlite
-*.sqlite3
-*.log
-*.out
-*.tmp
-*.bak
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite3
+**/*.sqlite-*
+**/*.duckdb
+**/*.duckdb.*
+**/*.log
+**/*.out
+**/*.tmp
+**/*.bak

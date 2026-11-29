@@ -95,6 +95,9 @@ func TestRecommendStrategyCLIExplainsGatesWithoutApplyingStrategy(t *testing.T) 
 			if !strings.Contains(markdown, approval) || !strings.Contains(markdown, tc.reason) {
 				t.Fatalf("CLI must explain approval or rejection: %s", markdown)
 			}
+			if !strings.Contains(markdown, "Baseline：`baseline.json`") || strings.Contains(markdown, root) {
+				t.Fatal("decision must identify its baseline by filename only")
+			}
 			written, err := os.ReadFile(outputPath)
 			if err != nil || !bytes.Equal(written, output) {
 				t.Fatalf("decision output mismatch: err=%v data=%s", err, written)

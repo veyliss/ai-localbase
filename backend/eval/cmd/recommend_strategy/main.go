@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"ai-localbase/eval/report"
@@ -57,7 +58,7 @@ func main() {
 func renderMarkdown(decision report.StrategyDecision, baselinePath string) string {
 	var builder strings.Builder
 	builder.WriteString("# 默认检索策略决策\n\n")
-	builder.WriteString(fmt.Sprintf("- Baseline：`%s`\n", baselinePath))
+	builder.WriteString(fmt.Sprintf("- Baseline：`%s`\n", filepath.Base(baselinePath)))
 	builder.WriteString(fmt.Sprintf("- 推荐策略：**%s**\n", decision.RecommendedStrategy))
 	builder.WriteString(fmt.Sprintf("- 是否通过：**%t**\n\n", decision.Approved))
 	builder.WriteString("## 候选评估\n\n")

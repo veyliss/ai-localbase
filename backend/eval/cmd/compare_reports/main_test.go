@@ -58,6 +58,9 @@ func TestRunFailOnRegressionRejectsIncomparableReports(t *testing.T) {
 				if !strings.Contains(markdown, "## 无法比较") || !strings.Contains(markdown, tc.reason) || strings.Contains(markdown, "## 指标差异") || strings.Contains(markdown, "- 退步：0 条") || strings.Contains(markdown, "- 新命中：") {
 					t.Fatalf("incomparable reports emitted a normal result: %s", markdown)
 				}
+				if !strings.Contains(markdown, "基线：`baseline.json`") || !strings.Contains(markdown, "候选：`candidate.json`") || strings.Contains(markdown, root) {
+					t.Fatal("comparison must identify its inputs by filename only")
+				}
 				written, err := os.ReadFile(outputPath)
 				if err != nil || string(written) != markdown {
 					t.Fatalf("Markdown output mismatch: err=%v data=%s", err, written)

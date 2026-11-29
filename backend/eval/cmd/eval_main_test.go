@@ -360,6 +360,73 @@ func TestResolveGenerationMode(t *testing.T) {
 	}
 }
 
+func TestRealEvalRetrievalKeepsUpstreamDetailsOutOfReports(t *testing.T) {
+	const upstreamDetail = "synthetic confidential upstream detail"
+	var embedRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if req.URL.Path == "/api/embed" {
+			embedRequests.Add(1)
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprintf(w, `{"error":%q}`, upstreamDetail)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"result":{}}`)
+	}))
+	defer server.Close()
+
+	cfg := model.ServerConfig{
+		IndexedContentDir: t.TempDir(),
+		StagingDir:        t.TempDir(),
+		QdrantURL:         server.URL,
+		QdrantVectorSize:  3,
+		OllamaBaseURL:     server.URL,
+	}
+	app := service.NewAppService(service.NewQdrantService(cfg), nil, nil, cfg)
+	kbID, err := app.ResolveKnowledgeBaseID("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := offline.GroundTruthCase{ID: "synthetic", Question: "合成机构成立于哪年？"}
+	runtime := &realEvalRuntime{
+		appService: app,
+		casesByID:  map[string]offline.GroundTruthCase{item.ID: item},
+	}
+	dataset := &offline.Dataset{Cases: []offline.GroundTruthCase{item}}
+	evaluator := offline.NewEvaluator(runtime.retrieval, runtime.generation, offline.EvaluatorConfig{})
+	results, err := evaluator.Run(t.Context(), dataset)
+	if err != nil || embedRequests.Load() == 0 {
+		t.Fatal("evaluation must reach the upstream stub and classify its failure")
+	}
+
+	rpt := report.BuildReport("synthetic", "samples.json", results, dataset, 0.5)
+	record := rpt.Cases[0]
+	if record.FailureCategory != offline.FailureCategoryRuntimeError || !strings.Contains(record.Error, "检索服务调用失败") {
+		t.Fatal("the report must identify the retrieval failure")
+	}
+	for _, detail := range []string{upstreamDetail, kbID, server.URL} {
+		if strings.Contains(record.Error, detail) || strings.Contains(record.FailureReason, detail) {
+			t.Fatal("upstream details must not appear in a case report")
+		}
+	}
+}
+
+func TestBuildRealLLMPromptUsesOnlyEvidenceNumbersAndText(t *testing.T) {
+	chunks := []offline.RetrievedChunkInfo{
+		{Text: "第一条证据。", DocumentID: "internal-doc-A", ChunkID: "internal-chunk-A", Score: 0.8941},
+		{Text: "第二条证据。", DocumentID: "internal-doc-B", ChunkID: "internal-chunk-B", Score: 0.6741},
+	}
+	prompt := buildRealLLMPrompt("测试问题", chunks)
+	if !strings.Contains(prompt, "[1]\n第一条证据。\n\n[2]\n第二条证据。") {
+		t.Fatal("the prompt must preserve ordered evidence with reference numbers")
+	}
+	for _, chunk := range chunks {
+		if strings.Contains(prompt, chunk.DocumentID) || strings.Contains(prompt, chunk.ChunkID) || strings.Contains(prompt, fmt.Sprintf("%.4f", chunk.Score)) {
+			t.Fatal("index metadata must not appear in the model prompt")
+		}
+	}
+}
+
 func TestRealEvalGenerationPreservesRetrievalSummary(t *testing.T) {
 	// Deliberately omit services: summary mode must never access model config or call a model.
 	runtime := &realEvalRuntime{}

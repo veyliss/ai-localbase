@@ -151,7 +151,7 @@ func BuildReport(runID string, datasetPath string, results []offline.CaseResult,
 	return &Report{
 		RunID:          runID,
 		RunAt:          time.Now(),
-		DatasetPath:    datasetPath,
+		DatasetPath:    datasetReportName(datasetPath),
 		MetricsVersion: CurrentMetricsVersion,
 		Metrics: Metrics{
 			TotalCases:                   aggMetrics.TotalCases,
@@ -264,9 +264,19 @@ func LoadJSON(path string) (*Report, error) {
 	return &result, nil
 }
 
+// datasetReportName keeps reports portable while accepting legacy paths from any OS.
+func datasetReportName(value string) string {
+	if value == "" {
+		return ""
+	}
+	return filepath.Base(strings.ReplaceAll(value, "\\", "/"))
+}
+
 // WriteJSON 将报告写入 JSON 文件
 func (r *Report) WriteJSON(path string) error {
-	data, err := json.MarshalIndent(r, "", "  ")
+	value := *r
+	value.DatasetPath = datasetReportName(value.DatasetPath)
+	data, err := json.MarshalIndent(&value, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal report to JSON: %w", err)
 	}
@@ -284,7 +294,7 @@ func (r *Report) WriteMarkdown(path string) error {
 	var md strings.Builder
 	md.WriteString("# RAG 评估报告\n")
 	md.WriteString(fmt.Sprintf("运行时间: %s\n", r.RunAt.Format("2006-01-02 15:04:05")))
-	md.WriteString(fmt.Sprintf("数据集: %s\n", r.DatasetPath))
+	md.WriteString(fmt.Sprintf("数据集: %s\n", datasetReportName(r.DatasetPath)))
 	switch r.GenerationMode {
 	case GenerationModeMock:
 		md.WriteString("生成模式: 模拟 (mock)\n\n")

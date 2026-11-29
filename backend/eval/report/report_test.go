@@ -179,6 +179,55 @@ func TestReportRecordsGenerationModeInJSONAndMarkdown(t *testing.T) {
 	}
 }
 
+func TestReportWritesDatasetFilenameOnly(t *testing.T) {
+	root := t.TempDir()
+	const datasetName = "cases.json"
+	for _, inputPath := range []string{
+		filepath.Join(root, "private-dataset", datasetName),
+		"C:\\private-dataset\\" + datasetName,
+	} {
+		rpt := BuildReport("sample", inputPath, nil, &offline.Dataset{}, 0.5)
+		if rpt.DatasetPath != datasetName {
+			t.Fatal("a new report must keep only the dataset filename")
+		}
+
+		// Simulate a legacy report loaded from JSON with its original path.
+		legacyJSON, err := json.Marshal(Report{DatasetPath: inputPath})
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacyPath := filepath.Join(root, "legacy.json")
+		if err := os.WriteFile(legacyPath, legacyJSON, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		legacy, err := LoadJSON(legacyPath)
+		if err != nil || legacy.DatasetPath != inputPath {
+			t.Fatal("legacy dataset paths must remain readable")
+		}
+
+		jsonPath := filepath.Join(root, "report.json")
+		markdownPath := filepath.Join(root, "report.md")
+		if err := legacy.WriteJSON(jsonPath); err != nil {
+			t.Fatal(err)
+		}
+		if err := legacy.WriteMarkdown(markdownPath); err != nil {
+			t.Fatal(err)
+		}
+		if legacy.DatasetPath != inputPath {
+			t.Fatal("writing a report must not modify the loaded values")
+		}
+		for _, path := range []string{jsonPath, markdownPath} {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(data), datasetName) || strings.Contains(string(data), "private-dataset") {
+				t.Fatal("a saved report must keep only the dataset filename")
+			}
+		}
+	}
+}
+
 func TestLegacyReportDoesNotImplyRealLLMGeneration(t *testing.T) {
 	var rpt Report
 	if err := json.Unmarshal([]byte(`{"run_id":"legacy","metrics":{},"cases":[]}`), &rpt); err != nil {

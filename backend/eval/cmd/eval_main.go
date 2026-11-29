@@ -1494,7 +1494,7 @@ func (r *realEvalRuntime) retrieval(ctx context.Context, query offline.Query) ([
 
 	knowledgeBaseID, err := r.resolveKnowledgeBaseID(gtCase)
 	if err != nil {
-		return nil, time.Since(startedAt), err
+		return nil, time.Since(startedAt), fmt.Errorf("真实检索失败：无法定位知识库")
 	}
 
 	req := model.ChatCompletionRequest{
@@ -1511,7 +1511,8 @@ func (r *realEvalRuntime) retrieval(ctx context.Context, query offline.Query) ([
 	chunks, err := r.appService.EvaluateRetrieveWithContext(ctx, req)
 	latency := time.Since(startedAt)
 	if err != nil {
-		return nil, latency, fmt.Errorf("真实检索失败 (kb=%s): %w", knowledgeBaseID, err)
+		// 上游错误可能包含请求地址或响应正文。报告只记录公开错误说明。
+		return nil, latency, fmt.Errorf("真实检索失败：检索服务调用失败")
 	}
 
 	result := make([]offline.RetrievedChunkInfo, 0, len(chunks))
@@ -1637,7 +1638,7 @@ func buildRealLLMPrompt(question string, chunks []offline.RetrievedChunkInfo) st
 
 	parts := make([]string, 0, len(chunks))
 	for i, chunk := range chunks {
-		parts = append(parts, fmt.Sprintf("[%d][doc=%s chunk=%s score=%.4f]\n%s", i+1, chunk.DocumentID, chunk.ChunkID, chunk.Score, chunk.Text))
+		parts = append(parts, fmt.Sprintf("[%d]\n%s", i+1, chunk.Text))
 	}
 	return fmt.Sprintf("请严格基于以下检索上下文回答问题；如果上下文不足，请明确说明，不要编造。\n\n问题：%s\n\n检索上下文：\n%s", question, strings.Join(parts, "\n\n"))
 }

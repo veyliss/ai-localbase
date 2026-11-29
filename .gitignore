@@ -59,9 +59,7 @@ Thumbs.db
 # Environment variables
 .env
 .env.*
-!.env.example
-.env.local
-.env.*.local
+!/.env.example
 
 # Local vector store data
 qdrant_storage/
@@ -84,10 +82,14 @@ backend/internal/router/data/
 *.duckdb.*
 
 # Local credentials and private keys
+.aws/
 *.pem
 *.key
 *.p12
 *.pfx
+*.ppk
+id_rsa
+id_ed25519
 
 # Evaluation artifacts (generated locally, do not commit)
 backend/eval/results/
@@ -95,7 +97,7 @@ backend/eval/results/
 backend/eval/data/*
 !backend/eval/data/
 !backend/eval/data/.gitkeep
-# This is a reviewed, synthetic corpus for offline regression tests.
+# Only the reviewed public evaluation datasets are shareable.
 !backend/eval/data/ground_truth_v1.small.json
 !backend/eval/data/ground_truth_hard_v1.json
 
@@ -103,10 +105,16 @@ backend/eval/data/*
 EVALUATION_FIX.md
 EVALUATION_FIX_SUMMARY.md
 
-# Local evaluation fixtures (public facts used only for local live tests)
+# Local evaluation fixtures. Only the reviewed public files are shareable.
 backend/eval/fixtures/*
 !backend/eval/fixtures/public-v1/
-!backend/eval/fixtures/public-v1/**
+backend/eval/fixtures/public-v1/*
+!backend/eval/fixtures/public-v1/README.md
+!backend/eval/fixtures/public-v1/ai-tech-facts.md
+!backend/eval/fixtures/public-v1/evaluation-project.md
+!backend/eval/fixtures/public-v1/legacy-rag.md
+!backend/eval/fixtures/public-v1/manifest.json
+!backend/eval/fixtures/public-v1/records.csv
 !backend/eval/fixtures/hard-v1/
 backend/eval/fixtures/hard-v1/*
 !backend/eval/fixtures/hard-v1/README.md

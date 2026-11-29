@@ -2,18 +2,14 @@ package util
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
-
-	pdf "github.com/ledongthuc/pdf"
 )
 
 func ExtractDocumentText(path string) (string, error) {
@@ -147,91 +143,6 @@ func extractPlainTextFileWithContext(ctx context.Context, path string) (string, 
 	content, err := readDocumentTextWithLimit(ctx, file, maxDocumentTextBytes)
 	if err != nil {
 		return "", err
-	}
-
-	return normalizeExtractedTextWithContext(ctx, string(content))
-}
-
-func extractPDFTextWithContext(ctx context.Context, path string) (string, error) {
-	// 优先使用 pdftotext（poppler），对中文 PDF 支持更好
-	text, commandErr := extractPDFTextWithPdftotext(ctx, path)
-	if commandErr == nil && strings.TrimSpace(text) != "" {
-		return text, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if errors.Is(commandErr, ErrDocumentTextTooLarge) {
-		return "", commandErr
-	}
-
-	// 回退到 Go 库
-	return extractPDFTextWithGoLib(ctx, path)
-}
-
-func extractPDFTextWithPdftotext(ctx context.Context, path string) (string, error) {
-	pdftotextPath, err := exec.LookPath("pdftotext")
-	if err != nil {
-		return "", fmt.Errorf("pdftotext not found")
-	}
-
-	commandCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stdout := &cappedOutputBuffer{limit: maxDocumentTextBytes}
-	stdout.onLimit = cancel
-	stderr := &truncatedOutputBuffer{limit: maxParserErrorBytes}
-	cmd := exec.CommandContext(commandCtx, pdftotextPath, "-enc", "UTF-8", "-layout", path, "-")
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	if err := cmd.Run(); err != nil {
-		if stdout.limitReached {
-			return "", ErrDocumentTextTooLarge
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", ctxErr
-		}
-		return "", fmt.Errorf("pdftotext: %w: %s", err, boundedParserError(stderr.data))
-	}
-	if stdout.limitReached {
-		return "", ErrDocumentTextTooLarge
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-
-	return normalizeExtractedTextWithContext(ctx, string(stdout.data))
-}
-
-func extractPDFTextWithGoLib(ctx context.Context, path string) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	file, reader, err := pdf.Open(path)
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", ctxErr
-		}
-		return "", fmt.Errorf("open pdf: %w", err)
-	}
-	defer file.Close()
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-
-	plainTextReader, err := reader.GetPlainText()
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", ctxErr
-		}
-		return "", fmt.Errorf("extract pdf text: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-
-	content, err := readDocumentTextWithLimit(ctx, plainTextReader, maxDocumentTextBytes)
-	if err != nil {
-		return "", fmt.Errorf("read pdf text: %w", err)
 	}
 
 	return normalizeExtractedTextWithContext(ctx, string(content))

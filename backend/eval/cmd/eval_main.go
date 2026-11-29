@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -28,13 +30,14 @@ type evalLLMClient interface {
 }
 
 type realEvalRuntime struct {
-	appService        *service.AppService
-	llmService        evalLLMClient
-	casesByID         map[string]offline.GroundTruthCase
-	realLLM           bool
-	overrides         evalOverrides
-	preflightWarnings []string
-	cleanup           func()
+	appService         *service.AppService
+	llmService         evalLLMClient
+	casesByID          map[string]offline.GroundTruthCase
+	realLLM            bool
+	overrides          evalOverrides
+	preflightWarnings  []string
+	fingerprintDataset *offline.Dataset
+	cleanup            func()
 }
 
 func main() {
@@ -128,12 +131,7 @@ func runEval(ctx context.Context, args []string) int {
 		}
 	}
 	log.Printf("[eval] 已加载 %d 个用例", len(ds.Cases))
-	// Real-mode preflight remaps fixtures to upload-specific document IDs.
-	inputFingerprint := report.EvaluationInputFingerprint(ds, fixtureManifest, *hitThreshold)
-	if inputFingerprint == "" {
-		log.Print("[eval] 无法确定评测输入指纹，请检查数据集与命中阈值")
-		return 1
-	}
+	fingerprintDataset := ds
 
 	if err := os.MkdirAll(*outputDir, 0o755); err != nil {
 		log.Printf("[eval] 创建输出目录失败 (%s): %v", *outputDir, err)
@@ -180,6 +178,7 @@ func runEval(ctx context.Context, args []string) int {
 			return 1
 		}
 		defer runtime.Close()
+		fingerprintDataset = runtime.fingerprintDataset
 		log.Printf("[eval] 真实模式配置: evalKnowledgeBaseID=%q retrieval(topKDoc=%d candidateDoc=%d topKKB=%d candidateAll=%d perDocLimit=%d maxContextChars=%d autoExpand=%v)",
 			runtime.appService.ServerConfig().EvalKnowledgeBaseID,
 			runtime.appService.ServerConfig().RetrievalTopKDocument,
@@ -207,6 +206,12 @@ func runEval(ctx context.Context, args []string) int {
 		generationFn = runtime.generation
 		preflightWarnings = runtime.preflightWarnings
 		defaultRunPrefix = "baseline"
+	}
+
+	inputFingerprint := report.EvaluationInputFingerprint(fingerprintDataset, fixtureManifest, *hitThreshold)
+	if inputFingerprint == "" {
+		log.Print("[eval] 无法确定评测输入指纹，请检查数据集与命中阈值")
+		return 1
 	}
 
 	cfg := offline.EvaluatorConfig{
@@ -381,11 +386,13 @@ func newRealEvalRuntime(ctx context.Context, ds *offline.Dataset, realLLM bool, 
 	}
 	log.Printf("[eval] qdrant connected: %s", serverConfig.QdrantURL)
 
+	fingerprintDataset := ds
 	var fixtureCaseIDs map[string]struct{}
 	var preflightWarnings []string
 	if fixtureManifest != nil {
 		fixtureCaseIDs = evalFixtureCaseIDs(fixtureManifest)
 		fixtureCheck := inspectEvalFixtureIndex(ctx, fixtureManifestPath, fixtureManifest, ds, loadedState.KnowledgeBases, serverConfig.EvalKnowledgeBaseID, qdrantService)
+		fingerprintDataset = fixtureCheck.FingerprintDataset
 		if len(fixtureCheck.Issues) > 0 {
 			formatted := formatEvalFixtureIndexIssues(fixtureCheck.Issues, 16)
 			if !overrides.evalAllowFixtureMismatch {
@@ -437,13 +444,14 @@ func newRealEvalRuntime(ctx context.Context, ds *offline.Dataset, realLLM bool, 
 
 	runtimeReady = true
 	return &realEvalRuntime{
-		appService:        appService,
-		llmService:        service.NewLLMService(),
-		casesByID:         casesByID,
-		realLLM:           realLLM,
-		overrides:         overrides,
-		preflightWarnings: preflightWarnings,
-		cleanup:           cleanup,
+		appService:         appService,
+		llmService:         service.NewLLMService(),
+		casesByID:          casesByID,
+		realLLM:            realLLM,
+		overrides:          overrides,
+		preflightWarnings:  preflightWarnings,
+		fingerprintDataset: fingerprintDataset,
+		cleanup:            cleanup,
 	}, nil
 }
 
@@ -867,10 +875,11 @@ type evalFixtureIndexIssue struct {
 }
 
 type evalFixtureIndexCheck struct {
-	KnowledgeBaseID string
-	Issues          []evalFixtureIndexIssue
-	SourceMappings  map[string][]offline.SourceDocument
-	SpanMappings    map[string][]offline.EvidenceSpan
+	FingerprintDataset *offline.Dataset
+	KnowledgeBaseID    string
+	Issues             []evalFixtureIndexIssue
+	SourceMappings     map[string][]offline.SourceDocument
+	SpanMappings       map[string][]offline.EvidenceSpan
 }
 
 func evalFixtureCaseIDs(manifest *offline.FixtureManifest) map[string]struct{} {
@@ -909,6 +918,13 @@ func inspectEvalFixtureIndex(
 		SourceMappings: make(map[string][]offline.SourceDocument),
 		SpanMappings:   make(map[string][]offline.EvidenceSpan),
 	}
+	casePositions := make(map[string]int)
+	if dataset != nil {
+		check.FingerprintDataset = &offline.Dataset{Cases: slices.Clone(dataset.Cases)}
+		for index, item := range dataset.Cases {
+			casePositions[item.ID] = index
+		}
+	}
 	if manifest == nil {
 		return check
 	}
@@ -921,19 +937,12 @@ func inspectEvalFixtureIndex(
 		addIssue(evalFixtureIndexIssue{Reason: err.Error()})
 		return check
 	}
-	casesByID := make(map[string]offline.GroundTruthCase)
-	if dataset != nil {
-		casesByID = make(map[string]offline.GroundTruthCase, len(dataset.Cases))
-		for _, item := range dataset.Cases {
-			casesByID[item.ID] = item
-		}
-	}
 	// The CLI validates the full manifest before filtering disabled cases.
 	// Resolve evidence here for the cases that will actually be evaluated.
 	activeManifest := *manifest
 	activeManifest.Cases = make([]offline.FixtureCase, 0, len(manifest.Cases))
 	for _, fixtureCase := range manifest.Cases {
-		if _, ok := casesByID[fixtureCase.ID]; ok {
+		if _, ok := casePositions[fixtureCase.ID]; ok {
 			activeManifest.Cases = append(activeManifest.Cases, fixtureCase)
 		}
 	}
@@ -1106,7 +1115,9 @@ func inspectEvalFixtureIndex(
 	}
 
 	for _, fixtureCase := range activeManifest.Cases {
-		gtCase := casesByID[fixtureCase.ID]
+		caseIndex := casePositions[fixtureCase.ID]
+		gtCase := dataset.Cases[caseIndex]
+		fingerprintCase := &check.FingerprintDataset.Cases[caseIndex]
 		if offline.IsNoAnswerCase(gtCase) {
 			continue
 		}
@@ -1125,14 +1136,31 @@ func inspectEvalFixtureIndex(
 				Reason:          "Qdrant 索引点中没有覆盖该用例的完整答案或全部答案片段",
 			})
 		}
+		if len(check.SpanMappings[fixtureCase.ID]) > 0 {
+			// Runtime document IDs in the scored spans change on every upload.
+			fingerprintCase.EvidenceSpans = nil
+			for _, span := range spansByCase[fixtureCase.ID] {
+				fingerprintCase.EvidenceSpans = append(fingerprintCase.EvidenceSpans, offline.EvidenceSpan{
+					DocumentID: span.DocumentKey, CharStart: span.CharStart, CharEnd: span.CharEnd,
+				})
+			}
+		}
 		if len(gtCase.SourceDocuments) > 0 {
+			stableSource := offline.SourceDocument{DocumentID: documentKey}
 			mappedSource := offline.SourceDocument{
 				KnowledgeBaseID: primary.KnowledgeBaseID,
 				DocumentID:      primary.Document.ID,
 			}
 			if point, found := findEvalFixtureEvidencePoint(primary.points, gtCase); found && !evalFixturePointIsStructured(point) {
 				mappedSource.ChunkID = evalFixturePointChunkID(point)
+				if mappedSource.ChunkID != "" {
+					// Identify the scored chunk within its fixture, across uploads.
+					text, _ := point.Payload["text"].(string)
+					start, end := evalFixturePointCharRange(point)
+					stableSource.ChunkID = fmt.Sprintf("%d:%d:%d:%x", evalFixturePointChunkIndex(point), start, end, sha256.Sum256([]byte(text)))
+				}
 			}
+			fingerprintCase.SourceDocuments = []offline.SourceDocument{stableSource}
 			check.SourceMappings[fixtureCase.ID] = []offline.SourceDocument{mappedSource}
 		}
 	}

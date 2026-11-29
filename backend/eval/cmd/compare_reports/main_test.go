@@ -72,7 +72,7 @@ func TestRunFailOnRegressionRejectsIncomparableReports(t *testing.T) {
 
 func TestRunFailOnRegressionPreservesSameModeComparisons(t *testing.T) {
 	for _, mode := range []report.GenerationMode{report.GenerationModeMock, report.GenerationModeRetrievalSummary, report.GenerationModeLLM} {
-		for _, change := range []string{"none", "ordinary miss", "faithfulness", "generation P95", "candidate runtime", "baseline runtime", "different inputs", "missing fingerprint"} {
+		for _, change := range []string{"none", "ordinary miss", "faithfulness", "generation P95", "candidate runtime", "baseline runtime", "different inputs", "different fingerprint versions", "missing fingerprint"} {
 			t.Run(string(mode)+"/"+change, func(t *testing.T) {
 				baseline := &report.Report{
 					RunID: "baseline", GenerationMode: mode, EvaluationInputFingerprint: "eval-input-v1:synthetic",
@@ -83,6 +83,8 @@ func TestRunFailOnRegressionPreservesSameModeComparisons(t *testing.T) {
 				candidate.RunID = "candidate"
 				candidate.Cases = append([]report.CaseReport(nil), baseline.Cases...)
 				switch change {
+				case "different fingerprint versions":
+					candidate.EvaluationInputFingerprint = "eval-input-v2:synthetic"
 				case "different inputs":
 					candidate.EvaluationInputFingerprint = "eval-input-v1:other"
 				case "missing fingerprint":
@@ -127,7 +129,7 @@ func TestRunFailOnRegressionPreservesSameModeComparisons(t *testing.T) {
 					}
 					return
 				}
-				if change == "different inputs" || change == "missing fingerprint" {
+				if change == "different inputs" || change == "different fingerprint versions" || change == "missing fingerprint" {
 					if !strings.Contains(markdown, "## 无法比较") || strings.Contains(markdown, "## 指标差异") {
 						t.Fatalf("different or unverified inputs emitted normal deltas: %s", markdown)
 					}

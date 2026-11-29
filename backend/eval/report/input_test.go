@@ -22,7 +22,7 @@ func TestEvaluationInputFingerprintPreservesEffectiveScoringInputs(t *testing.T)
 	}
 	dataset, manifest := newInput()
 	baseline := EvaluationInputFingerprint(dataset, manifest, 0.5)
-	if !strings.HasPrefix(baseline, "eval-input-v1:") || len(baseline) != len("eval-input-v1:")+64 {
+	if !strings.HasPrefix(baseline, "eval-input-v2:") || len(baseline) != len("eval-input-v2:")+64 {
 		t.Fatal("expected a versioned digest without any raw input")
 	}
 	for _, tc := range []struct {

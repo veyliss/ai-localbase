@@ -12,7 +12,7 @@ import (
 )
 
 // EvaluationInputFingerprint identifies the cases and evidence used to score a run.
-// Call it before replacing fixture references with IDs from the current index.
+// For real fixture runs, pass the stable scoring inputs produced by preflight.
 func EvaluationInputFingerprint(dataset *offline.Dataset, manifest *offline.FixtureManifest, threshold float64) string {
 	if dataset == nil || len(dataset.Cases) == 0 {
 		return ""
@@ -62,5 +62,5 @@ func EvaluationInputFingerprint(dataset *offline.Dataset, manifest *offline.Fixt
 		return ""
 	}
 	hash := sha256.Sum256(data)
-	return "eval-input-v1:" + hex.EncodeToString(hash[:])
+	return "eval-input-v2:" + hex.EncodeToString(hash[:])
 }

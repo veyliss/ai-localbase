@@ -40,6 +40,7 @@ func TestRecommendStrategyCLIExplainsGatesWithoutApplyingStrategy(t *testing.T) 
 		{"failed baseline", report.GenerationModeLLM, report.GenerationModeLLM, "baseline", false, "baseline 报告存在"},
 		{"failed candidate", report.GenerationModeLLM, report.GenerationModeLLM, "candidate", false, "候选 报告存在"},
 		{"same count different inputs", report.GenerationModeLLM, report.GenerationModeLLM, "", false, "评测输入不一致"},
+		{"different fingerprint versions", report.GenerationModeLLM, report.GenerationModeLLM, "", false, "评测输入不一致"},
 		{"legacy inputs", report.GenerationModeLLM, report.GenerationModeLLM, "", false, "缺少评测输入指纹"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,6 +61,9 @@ func TestRecommendStrategyCLIExplainsGatesWithoutApplyingStrategy(t *testing.T) 
 				}
 				if input.name == "candidate" && tc.name == "same count different inputs" {
 					rpt.EvaluationInputFingerprint = "eval-input-v1:other"
+				}
+				if input.name == "candidate" && tc.name == "different fingerprint versions" {
+					rpt.EvaluationInputFingerprint = "eval-input-v2:synthetic"
 				}
 				if input.name == "candidate" && tc.name == "legacy inputs" {
 					rpt.EvaluationInputFingerprint = ""

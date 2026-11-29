@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"ai-localbase/eval/offline"
+	"ai-localbase/eval/report"
 	"ai-localbase/internal/model"
 	"ai-localbase/internal/service"
 )
@@ -54,6 +56,46 @@ func TestResolveEvalFixtureManifestPathAutoDiscoversFixtures(t *testing.T) {
 	resolved, err = resolveEvalFixtureManifestPath("auto", hardDatasetPath)
 	if err != nil || resolved != hardManifestPath {
 		t.Fatalf("expected hard fixture discovery, got path=%q err=%v", resolved, err)
+	}
+}
+
+func TestReuploadedFixtureUsesStableScoringIdentity(t *testing.T) {
+	_, path, manifest, ds, checksum := writeEvalFixture(t)
+	manifest.Documents[0].SHA256 = checksum
+	ds.Cases = append(ds.Cases, offline.GroundTruthCase{
+		ID: "ordinary", SourceDocuments: []offline.SourceDocument{{DocumentID: "ordinary-doc"}},
+	})
+	preflight := func(upload string) string {
+		t.Helper()
+		docID := "doc-" + upload
+		kbID := "kb-" + upload
+		ds.Cases[0].SourceDocuments = []offline.SourceDocument{{KnowledgeBaseID: kbID, DocumentID: docID, ChunkID: "chunk-" + upload}}
+		ds.Cases[0].EvidenceSpans = []offline.EvidenceSpan{{DocumentID: docID, CharStart: 16, CharEnd: 29}}
+		server := newFixtureScrollServer(t, fmt.Sprintf(
+			`{"result":{"points":[{"id":"point","payload":{"document_id":%q,"chunk_id":%q,"text":"示例机构成立于1898年。","chunk_index":0,"char_start":0,"char_end":29}}]}}`,
+			docID, "chunk-"+upload))
+		serviceConfig := model.ServerConfig{QdrantURL: server.URL, QdrantCollectionPrefix: "kb_", QdrantVectorSize: 4}
+		kbs := map[string]model.KnowledgeBase{kbID: {ID: kbID, Documents: []model.Document{{
+			ID: docID, Name: "facts.md", Checksum: checksum, Status: "indexed", IndexVersion: 1, ChunkCount: 1,
+		}}}}
+		check := inspectEvalFixtureIndex(t.Context(), path, manifest, ds, kbs, kbID, service.NewQdrantService(serviceConfig))
+		if len(check.Issues) != 0 {
+			t.Fatalf("unexpected fixture mismatch: %v", check.Issues)
+		}
+		stable := check.FingerprintDataset.Cases[0]
+		if stable.SourceDocuments[0].DocumentID != "facts" || stable.EvidenceSpans[0].DocumentID != "facts" ||
+			ds.Cases[0].SourceDocuments[0].DocumentID != docID || ds.Cases[0].EvidenceSpans[0].DocumentID != docID {
+			t.Fatal("expected separate upload-specific and stable gold documents")
+		}
+		return report.EvaluationInputFingerprint(check.FingerprintDataset, manifest, 0.5)
+	}
+	first := preflight("first")
+	if second := preflight("second"); first == "" || second != first {
+		t.Fatal("the same fixture and annotations must compare across uploads")
+	}
+	ds.Cases[1].SourceDocuments[0].DocumentID = "changed-ordinary-doc"
+	if changed := preflight("second"); changed == first {
+		t.Fatal("non-fixture source IDs must retain their scoring identity")
 	}
 }
 

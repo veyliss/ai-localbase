@@ -60,6 +60,29 @@ func normalizeEmbeddingBaseURL(raw string) string {
 	return strings.TrimRight(parsed.String(), "/")
 }
 
+func embeddingIndexConfig(config model.EmbeddingModelConfig, indexBaseURL string) model.EmbeddingModelConfig {
+	if !strings.EqualFold(strings.TrimSpace(config.Provider), "ollama") || strings.TrimSpace(indexBaseURL) == "" {
+		return config
+	}
+	indexURL, indexErr := url.Parse(strings.TrimSpace(indexBaseURL))
+	connectionURL, connectionErr := url.Parse(strings.TrimSpace(config.BaseURL))
+	if indexErr != nil || connectionErr != nil {
+		return config
+	}
+	if (indexURL.Scheme != "http" && indexURL.Scheme != "https") || indexURL.Scheme != connectionURL.Scheme ||
+		!strings.EqualFold(indexURL.Hostname(), "host.docker.internal") || indexURL.Port() != connectionURL.Port() ||
+		strings.TrimRight(indexURL.EscapedPath(), "/") != strings.TrimRight(connectionURL.EscapedPath(), "/") ||
+		indexURL.User != nil || connectionURL.User != nil || indexURL.RawQuery != "" || connectionURL.RawQuery != "" ||
+		indexURL.ForceQuery || connectionURL.ForceQuery || indexURL.Fragment != "" || connectionURL.Fragment != "" {
+		return config
+	}
+	switch strings.ToLower(connectionURL.Hostname()) {
+	case "localhost", "127.0.0.1":
+		config.BaseURL = indexBaseURL
+	}
+	return config
+}
+
 func embeddingIndexCompatibilityStatus(document model.Document, expectedFingerprint string) string {
 	if document.ChunkCount <= 0 {
 		return embeddingIndexStatusNotApplicable
@@ -75,33 +98,34 @@ func embeddingIndexCompatibilityStatus(document model.Document, expectedFingerpr
 }
 
 func (s *AppService) validateEmbeddingCompatibility(req model.ChatCompletionRequest, knowledgeBaseIDs []string) error {
+	_, err := s.validatedRetrievalIndex(req, knowledgeBaseIDs)
+	return err
+}
+
+func (s *AppService) validatedRetrievalIndex(req model.ChatCompletionRequest, knowledgeBaseIDs []string) (retrievalIndexSnapshot, error) {
 	if len(knowledgeBaseIDs) == 0 {
-		return nil
+		return retrievalIndexSnapshot{}, nil
 	}
 	if s == nil || s.state == nil {
-		return fmt.Errorf("app service is unavailable")
+		return retrievalIndexSnapshot{}, fmt.Errorf("app service is unavailable")
 	}
 
-	expectedFingerprint := embeddingConfigFingerprint(s.resolveEmbeddingConfig(req), s.qdrantVectorSize())
-	documentID := strings.TrimSpace(req.DocumentID)
-	s.state.Mu.RLock()
-	defer s.state.Mu.RUnlock()
+	config := embeddingIndexConfig(s.resolveEmbeddingConfig(req), req.EmbeddingIndexBaseURL)
+	expectedFingerprint := embeddingConfigFingerprint(config, s.qdrantVectorSize())
+	index := s.readRetrievalIndex(knowledgeBaseIDs, req.DocumentID)
 	for _, knowledgeBaseID := range knowledgeBaseIDs {
-		knowledgeBase, ok := s.state.KnowledgeBases[knowledgeBaseID]
+		documents, ok := index.documents[knowledgeBaseID]
 		if !ok {
-			return fmt.Errorf("knowledge base not found")
+			return retrievalIndexSnapshot{}, fmt.Errorf("knowledge base not found")
 		}
-		for _, document := range knowledgeBase.Documents {
-			if documentID != "" && document.ID != documentID {
-				continue
-			}
+		for _, document := range documents {
 			switch embeddingIndexCompatibilityStatus(document, expectedFingerprint) {
 			case embeddingIndexStatusUnverified:
-				return fmt.Errorf("Embedding 索引来源未记录，无法验证当前模型兼容性；请重建索引后再进行语义检索（文档：%q）", document.Name)
+				return retrievalIndexSnapshot{}, fmt.Errorf("Embedding 索引来源未记录，无法验证当前模型兼容性；请重建索引后再进行语义检索（文档：%q）", document.Name)
 			case embeddingIndexStatusMismatch:
-				return fmt.Errorf("当前 Embedding 配置与索引不兼容；请重建索引后再进行语义检索（文档：%q）", document.Name)
+				return retrievalIndexSnapshot{}, fmt.Errorf("当前 Embedding 配置与索引不兼容；请重建索引后再进行语义检索（文档：%q）", document.Name)
 			}
 		}
 	}
-	return nil
+	return index, nil
 }

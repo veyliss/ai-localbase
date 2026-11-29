@@ -226,6 +226,12 @@ func relevantChunkExcerpt(query, text string, limit int) string {
 }
 
 func (s *AppService) collectCandidates(ctx context.Context, knowledgeBaseIDs []string, req model.ChatCompletionRequest, queryVector []float64, candidateTopK int, useHybrid bool, query string) ([]RetrievedChunk, error) {
+	index := s.readRetrievalIndex(knowledgeBaseIDs, req.DocumentID)
+	return s.collectCandidatesFromIndex(ctx, index, req, queryVector, candidateTopK, useHybrid, query)
+}
+
+func (s *AppService) collectCandidatesFromIndex(ctx context.Context, index retrievalIndexSnapshot, req model.ChatCompletionRequest, queryVector []float64, candidateTopK int, useHybrid bool, query string) ([]RetrievedChunk, error) {
+	knowledgeBaseIDs := index.knowledgeBaseIDs
 	ctx = normalizeServiceContext(ctx)
 	startedAt := time.Now()
 	results := make([]RetrievedChunk, 0)
@@ -237,34 +243,17 @@ func (s *AppService) collectCandidates(ctx context.Context, knowledgeBaseIDs []s
 		filenames := extractFilenamesFromQuery(query)
 		if len(filenames) > 0 && len(knowledgeBaseIDs) > 0 {
 			// 使用第一个知识库和第一个文件名来查找
-			filenameDetectedDocID = s.findDocumentByFilename(knowledgeBaseIDs[0], filenames[0])
+			filenameDetectedDocID = findDocumentIDByFilename(index.documents[knowledgeBaseIDs[0]], filenames[0])
 			logFilenameDetection(len(filenames), filenameDetectedDocID != "")
 		}
 	}
 
 	for _, knowledgeBaseID := range knowledgeBaseIDs {
-		if !s.hasRetrievableDocuments(knowledgeBaseID, firstNonEmpty(req.DocumentID, filenameDetectedDocID)) {
+		filter, searchable := index.queryFilter(knowledgeBaseID, firstNonEmpty(req.DocumentID, filenameDetectedDocID))
+		if !searchable {
 			continue
 		}
 		kbStartedAt := time.Now()
-		filter := map[string]any{}
-		if strings.TrimSpace(req.DocumentID) != "" {
-			filter = map[string]any{
-				"must": []map[string]any{{
-					"key":   "document_id",
-					"match": map[string]any{"value": req.DocumentID},
-				}},
-			}
-		} else if filenameDetectedDocID != "" {
-			// 如果从查询中检测到文件名，限制检索范围到该文档
-			filter = map[string]any{
-				"must": []map[string]any{{
-					"key":   "document_id",
-					"match": map[string]any{"value": filenameDetectedDocID},
-				}},
-			}
-		}
-		filter = s.withCurrentIndexFenceFilter(knowledgeBaseID, filter, firstNonEmpty(req.DocumentID, filenameDetectedDocID))
 
 		var items []SearchResult
 		if useHybrid {
@@ -383,11 +372,15 @@ func (s *AppService) withCurrentIndexFenceFilter(knowledgeBaseID string, base ma
 		kb.Documents = append([]model.Document(nil), kb.Documents...)
 	}
 	s.state.Mu.RUnlock()
-	if !ok || len(kb.Documents) == 0 {
+	if !ok {
 		return base
 	}
-	branches := make([]map[string]any, 0, len(kb.Documents))
-	for _, document := range kb.Documents {
+	return indexFenceFilterForDocuments(base, kb.Documents)
+}
+
+func indexFenceFilterForDocuments(base map[string]any, documents []model.Document) map[string]any {
+	branches := make([]map[string]any, 0, len(documents))
+	for _, document := range documents {
 		documentID := strings.TrimSpace(document.ID)
 		if documentID == "" || !isRetrievableDocument(document) {
 			continue
@@ -526,11 +519,7 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func (s *AppService) collectCandidatesForQueries(ctx context.Context, knowledgeBaseIDs []string, req model.ChatCompletionRequest, queryVector []float64, queries []string, candidateTopK int, useHybrid bool, originalQuery string) ([]RetrievedChunk, error) {
-	req.Embedding = s.resolveEmbeddingConfig(req)
-	if err := s.validateEmbeddingCompatibility(req, knowledgeBaseIDs); err != nil {
-		return nil, err
-	}
+func (s *AppService) collectCandidatesForQueries(ctx context.Context, index retrievalIndexSnapshot, req model.ChatCompletionRequest, queryVector []float64, queries []string, candidateTopK int, useHybrid bool, originalQuery string) ([]RetrievedChunk, error) {
 	baseQuery := strings.TrimSpace(originalQuery)
 	if baseQuery == "" {
 		baseQuery = latestUserMessage(req.Messages)
@@ -542,9 +531,9 @@ func (s *AppService) collectCandidatesForQueries(ctx context.Context, knowledgeB
 
 	embeddingConfig := s.resolveEmbeddingConfig(req)
 	merged := make(map[string]RetrievedChunk)
-	for index, searchQuery := range searchQueries {
+	for queryIndex, searchQuery := range searchQueries {
 		vector := queryVector
-		if index > 0 || len(vector) == 0 {
+		if queryIndex > 0 || len(vector) == 0 {
 			embedCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 			vectors, err := s.rag.EmbedTexts(embedCtx, embeddingConfig, []string{searchQuery}, s.qdrantVectorSize())
 			cancel()
@@ -552,7 +541,7 @@ func (s *AppService) collectCandidatesForQueries(ctx context.Context, knowledgeB
 				err = fmt.Errorf("empty query embedding")
 			}
 			if err != nil {
-				if index == 0 {
+				if queryIndex == 0 {
 					return nil, err
 				}
 				logRetrievalStageMetrics(req, searchQuery, "rule_query_variant_embed", time.Now(), map[string]any{
@@ -564,9 +553,9 @@ func (s *AppService) collectCandidatesForQueries(ctx context.Context, knowledgeB
 			vector = vectors[0]
 		}
 
-		candidates, err := s.collectCandidates(ctx, knowledgeBaseIDs, req, vector, candidateTopK, useHybrid, searchQuery)
+		candidates, err := s.collectCandidatesFromIndex(ctx, index, req, vector, candidateTopK, useHybrid, searchQuery)
 		if err != nil {
-			if index == 0 {
+			if queryIndex == 0 {
 				return nil, err
 			}
 			continue
@@ -651,18 +640,24 @@ func (s *AppService) findDocumentByFilename(knowledgeBaseID string, filename str
 	if !exists {
 		return ""
 	}
+	return findDocumentIDByFilename(kb.Documents, filename)
+}
 
+func findDocumentIDByFilename(documents []model.Document, filename string) string {
 	cleanFilename := strings.TrimSpace(filename)
+	if cleanFilename == "" {
+		return ""
+	}
 
 	// 先尝试精确匹配
-	for _, doc := range kb.Documents {
+	for _, doc := range documents {
 		if isRetrievableDocument(doc) && doc.Name == cleanFilename {
 			return doc.ID
 		}
 	}
 
 	// 再尝试部分匹配（文档名包含查询中的文件名，或反之）
-	for _, doc := range kb.Documents {
+	for _, doc := range documents {
 		if isRetrievableDocument(doc) && (strings.Contains(doc.Name, cleanFilename) || strings.Contains(cleanFilename, doc.Name)) {
 			return doc.ID
 		}
@@ -677,7 +672,7 @@ func (s *AppService) findDocumentByFilename(knowledgeBaseID string, filename str
 	ext := filepath.Ext(cleanFilename)
 	if ext != "" {
 		var matchedDocs []model.Document
-		for _, doc := range kb.Documents {
+		for _, doc := range documents {
 			if isRetrievableDocument(doc) && filepath.Ext(doc.Name) == ext {
 				matchedDocs = append(matchedDocs, doc)
 			}

@@ -183,49 +183,7 @@ func (o *RetrievalOrchestrator) evaluateRaw(ctx context.Context, req model.ChatC
 		})
 		return nil, nil
 	}
-	knowledgeBaseIDs, err := service.resolveRetrievalKnowledgeBaseIDs(req)
-	if err != nil {
-		return nil, err
-	}
-	if len(knowledgeBaseIDs) == 0 {
-		return nil, nil
-	}
-	req.Embedding = service.resolveEmbeddingConfig(req)
-	if err := service.validateEmbeddingCompatibility(req, knowledgeBaseIDs); err != nil {
-		return nil, err
-	}
-
-	var queryVector []float64
-	embeddingStartedAt := time.Now()
-	if !service.queryRewriteEnabledForRequest(req) {
-		embedCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-		defer cancel()
-		vectors, err := service.rag.EmbedTexts(embedCtx, service.resolveEmbeddingConfig(req), []string{query}, service.qdrantVectorSize())
-		if err == nil && len(vectors) == 0 {
-			err = fmt.Errorf("embedding api returned no vectors")
-		}
-		if err != nil {
-			logRetrievalStageMetrics(req, query, "query_embedding", embeddingStartedAt, map[string]any{
-				"status": "error",
-				"error":  fmt.Sprint(err),
-			})
-			return nil, err
-		}
-		queryVector = vectors[0]
-		logRetrievalStageMetrics(req, query, "query_embedding", embeddingStartedAt, map[string]any{
-			"status":          "ok",
-			"vector_size":     len(queryVector),
-			"used_rewriter":   false,
-			"used_cache_only": false,
-		})
-	} else {
-		logRetrievalStageMetrics(req, query, "query_embedding", embeddingStartedAt, map[string]any{
-			"status":        "skipped",
-			"used_rewriter": true,
-		})
-	}
-
-	chunks, err := service.retrieveRelevantChunksWithContext(ctx, req, queryVector)
+	chunks, err := service.retrieveRelevantChunksWithContext(ctx, req, nil)
 	logRetrievalStageMetrics(req, query, "evaluate_retrieve_total", startedAt, map[string]any{
 		"status":          retrievalStatus(err),
 		"selected_chunks": len(chunks),

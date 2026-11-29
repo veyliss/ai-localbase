@@ -1497,6 +1497,7 @@ func (r *realEvalRuntime) retrieval(ctx context.Context, query offline.Query) ([
 		return nil, time.Since(startedAt), fmt.Errorf("真实检索失败：无法定位知识库")
 	}
 
+	embedding, indexBaseURL := r.evalEmbeddingConfig()
 	req := model.ChatCompletionRequest{
 		KnowledgeBaseID:         knowledgeBaseID,
 		RetrievalMode:           r.overrides.retrievalSearchMode,
@@ -1505,7 +1506,8 @@ func (r *realEvalRuntime) retrieval(ctx context.Context, query offline.Query) ([
 		QueryRewriteMaxVariants: r.overrides.retrievalQueryRewriteVariants,
 		Config:                  r.evalChatConfig(),
 		Messages:                evalMessages(query),
-		Embedding:               r.evalEmbeddingConfig(),
+		Embedding:               embedding,
+		EmbeddingIndexBaseURL:   indexBaseURL,
 	}
 
 	chunks, err := r.appService.EvaluateRetrieveWithContext(ctx, req)
@@ -1577,12 +1579,14 @@ func resolveGenerationMode(mockMode, realLLM bool) report.GenerationMode {
 	return report.GenerationModeRetrievalSummary
 }
 
-func (r *realEvalRuntime) evalEmbeddingConfig() model.EmbeddingModelConfig {
+func (r *realEvalRuntime) evalEmbeddingConfig() (model.EmbeddingModelConfig, string) {
 	cfg := r.appService.CurrentEmbeddingConfig()
 	if baseURL := strings.TrimSpace(r.overrides.evalEmbeddingBaseURL); baseURL != "" {
+		indexBaseURL := cfg.BaseURL
 		cfg.BaseURL = baseURL
+		return cfg, indexBaseURL
 	}
-	return cfg
+	return cfg, ""
 }
 
 func (r *realEvalRuntime) evalChatConfig() model.ChatModelConfig {

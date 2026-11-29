@@ -1932,32 +1932,6 @@ func isRetrievableDocument(document model.Document) bool {
 	return !document.DeletionPending && (strings.TrimSpace(document.Status) == "" || isIndexedDocumentStatus(document.Status))
 }
 
-func (s *AppService) hasRetrievableDocuments(knowledgeBaseID, targetDocumentID string) bool {
-	if s == nil || s.state == nil {
-		return false
-	}
-	knowledgeBaseID = strings.TrimSpace(knowledgeBaseID)
-	targetDocumentID = strings.TrimSpace(targetDocumentID)
-	s.state.Mu.RLock()
-	defer s.state.Mu.RUnlock()
-	kb, ok := s.state.KnowledgeBases[knowledgeBaseID]
-	if !ok {
-		return false
-	}
-	for _, document := range kb.Documents {
-		if targetDocumentID != "" && strings.TrimSpace(document.ID) != targetDocumentID {
-			continue
-		}
-		if isRetrievableDocument(document) {
-			return true
-		}
-		if targetDocumentID != "" {
-			return false
-		}
-	}
-	return false
-}
-
 func mcpBatchSuccessResult(uploadID string, item mcpJobItem, document model.Document) map[string]any {
 	fileName := strings.TrimSpace(item.FileName)
 	if fileName == "" {
@@ -5223,6 +5197,13 @@ func (s *AppService) resolveEmbeddingConfig(req model.ChatCompletionRequest) mod
 	return s.currentEmbeddingConfig()
 }
 
+func (s *AppService) withRetrievalModelSnapshot(req model.ChatCompletionRequest) model.ChatCompletionRequest {
+	if req.ModelConfigSnapshot == nil {
+		req.ModelConfigSnapshot = &model.ModelConfigSnapshot{Chat: s.resolveChatConfig(req), Embedding: s.resolveEmbeddingConfig(req)}
+	}
+	return req
+}
+
 func (s *AppService) resolveChatConfig(req model.ChatCompletionRequest) model.ChatModelConfig {
 	if req.ModelConfigSnapshot != nil {
 		return req.ModelConfigSnapshot.Chat
@@ -5885,41 +5866,58 @@ func (s *AppService) retrieveRelevantChunksWithContext(ctx context.Context, req 
 	if len(knowledgeBaseIDs) == 0 {
 		return nil, nil
 	}
-	req.Embedding = s.resolveEmbeddingConfig(req)
-	if err := s.validateEmbeddingCompatibility(req, knowledgeBaseIDs); err != nil {
+	req = s.withRetrievalModelSnapshot(req)
+	index, err := s.validatedRetrievalIndex(req, knowledgeBaseIDs)
+	if err != nil {
 		return nil, err
 	}
-	cacheScope := s.retrievalCacheScope(req, knowledgeBaseIDs)
+	if !index.hasDocuments() {
+		return nil, nil
+	}
 
 	query := latestUserMessage(req.Messages)
 	params := s.resolveRetrievalParams(req)
 	autoExpand := s.retrievalAutoExpandEnabled()
 	ctx = normalizeServiceContext(ctx)
+	useRewrite := s.queryRewriteEnabledForRequest(req)
+	embeddingConfig := req.ModelConfigSnapshot.Embedding
 
+	if len(queryVector) == 0 && (!useRewrite || s.semanticCache != nil) {
+		queryVector, err = s.embedRetrievalQuery(ctx, req, query)
+		if err != nil {
+			return nil, err
+		}
+	} else if useRewrite {
+		logRetrievalStageMetrics(req, query, "query_embedding", time.Now(), map[string]any{"status": "skipped", "used_rewriter": true})
+	}
+
+	var cacheScope string
 	var queryEmbedding []float32
 	if s.semanticCache != nil {
-		if len(queryVector) == 0 {
-			embedCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-			defer cancel()
-			vectors, err := s.rag.EmbedTexts(embedCtx, s.resolveEmbeddingConfig(req), []string{query}, s.qdrantVectorSize())
-			if err == nil && len(vectors) == 0 {
-				err = fmt.Errorf("embedding api returned no vectors")
-			}
-			if err != nil {
-				return nil, err
-			}
-			queryVector = vectors[0]
-		}
+		cacheScope = s.retrievalCacheScopeForIndex(req, index)
 		queryEmbedding = float64ToFloat32(queryVector)
 		if entry, ok := s.semanticCache.Get(cacheScope, queryEmbedding); ok {
-			cached := s.filterRetrievedChunksToScope(req, knowledgeBaseIDs, entry.Chunks)
+			cached := index.filterChunks(req, entry.Chunks)
 			if len(cached) > 0 || len(entry.Chunks) == 0 {
+				if err := s.confirmRetrievalIndex(index); err != nil {
+					return nil, err
+				}
 				return cached, nil
 			}
 		}
 	}
+	finish := func(candidates, selected []RetrievedChunk) ([]RetrievedChunk, error) {
+		if err := s.confirmRetrievalIndex(index); err != nil {
+			return nil, err
+		}
+		if s.semanticCache != nil && len(queryEmbedding) > 0 {
+			s.semanticCache.Set(cacheScope, queryEmbedding, query, selected)
+		}
+		logRetrievalMetrics(req, query, params, candidates, selected)
+		return selected, nil
+	}
 
-	if s.queryRewriteEnabledForRequest(req) {
+	if useRewrite {
 		history := recentConversationHistory(req.Messages, 3)
 		rewriteStartedAt := time.Now()
 		rewriteResult, err := s.queryRewriter.Rewrite(ctx, query, history, s.resolveChatConfig(req), s.queryRewriteMaxVariantsForRequest(req))
@@ -5937,24 +5935,17 @@ func (s *AppService) retrieveRelevantChunksWithContext(ctx context.Context, req 
 				mergeRetrievalQueries([]string{query}, rewriteResult.RewrittenQueries),
 				maxMultiQuerySearchQueries,
 			)
-			embeddingConfig := s.resolveEmbeddingConfig(req)
+			if err := s.confirmRetrievalIndex(index); err != nil {
+				return nil, err
+			}
 
 			candidates := make([]RetrievedChunk, 0)
 			seenChunkIDs := make(map[string]struct{})
 			for _, knowledgeBaseID := range knowledgeBaseIDs {
-				if !s.hasRetrievableDocuments(knowledgeBaseID, req.DocumentID) {
+				filter, searchable := index.queryFilter(knowledgeBaseID, index.documentID)
+				if !searchable {
 					continue
 				}
-				filter := map[string]any{}
-				if documentID := strings.TrimSpace(req.DocumentID); documentID != "" {
-					filter = map[string]any{
-						"must": []map[string]any{{
-							"key":   "document_id",
-							"match": map[string]any{"value": documentID},
-						}},
-					}
-				}
-				filter = s.withCurrentIndexFenceFilter(knowledgeBaseID, filter, req.DocumentID)
 				results, err := s.rag.MultiQuerySearchWithFilter(ctx, queries, knowledgeBaseID, params.candidateTopK, 0, embeddingConfig, filter)
 				if err != nil {
 					return nil, fmt.Errorf("multi query search qdrant collection %s: %w", knowledgeBaseID, err)
@@ -5970,7 +5961,7 @@ func (s *AppService) retrieveRelevantChunksWithContext(ctx context.Context, req 
 					candidates = append(candidates, item)
 				}
 			}
-			candidates = s.filterRetrievedChunksToScope(req, knowledgeBaseIDs, candidates)
+			candidates = index.filterChunks(req, candidates)
 			selected := s.applySelectionStrategy(req, query, ctx, candidates, params)
 
 			if autoExpand && strings.TrimSpace(req.DocumentID) == "" && isLowConfidenceSelection(query, selected) {
@@ -5978,19 +5969,10 @@ func (s *AppService) retrieveRelevantChunksWithContext(ctx context.Context, req 
 				expandedCandidates := make([]RetrievedChunk, 0)
 				seenChunkIDs = make(map[string]struct{})
 				for _, knowledgeBaseID := range knowledgeBaseIDs {
-					if !s.hasRetrievableDocuments(knowledgeBaseID, req.DocumentID) {
+					filter, searchable := index.queryFilter(knowledgeBaseID, index.documentID)
+					if !searchable {
 						continue
 					}
-					filter := map[string]any{}
-					if documentID := strings.TrimSpace(req.DocumentID); documentID != "" {
-						filter = map[string]any{
-							"must": []map[string]any{{
-								"key":   "document_id",
-								"match": map[string]any{"value": documentID},
-							}},
-						}
-					}
-					filter = s.withCurrentIndexFenceFilter(knowledgeBaseID, filter, req.DocumentID)
 					results, err := s.rag.MultiQuerySearchWithFilter(ctx, queries, knowledgeBaseID, expandedCandidateTopK, 0, embeddingConfig, filter)
 					if err != nil {
 						continue
@@ -6006,7 +5988,7 @@ func (s *AppService) retrieveRelevantChunksWithContext(ctx context.Context, req 
 						expandedCandidates = append(expandedCandidates, item)
 					}
 				}
-				expandedCandidates = s.filterRetrievedChunksToScope(req, knowledgeBaseIDs, expandedCandidates)
+				expandedCandidates = index.filterChunks(req, expandedCandidates)
 				if len(expandedCandidates) > 0 {
 					expandedParams := params
 					expandedParams.perDocumentLimit++
@@ -6017,37 +5999,27 @@ func (s *AppService) retrieveRelevantChunksWithContext(ctx context.Context, req 
 				}
 			}
 
-			if s.semanticCache != nil && len(queryEmbedding) > 0 {
-				s.semanticCache.Set(cacheScope, queryEmbedding, query, selected)
-			}
-			logRetrievalMetrics(req, query, params, candidates, selected)
-			return selected, nil
+			return finish(candidates, selected)
 		}
 	}
 
 	useHybrid := s.shouldUseHybridSearch(req)
 	var searchQueries []string
 	if len(queryVector) == 0 {
-		embedCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-		defer cancel()
-		vectors, err := s.rag.EmbedTexts(embedCtx, s.resolveEmbeddingConfig(req), []string{query}, s.qdrantVectorSize())
-		if err == nil && len(vectors) == 0 {
-			err = fmt.Errorf("embedding api returned no vectors")
-		}
+		queryVector, err = s.embedRetrievalQuery(ctx, req, query)
 		if err != nil {
 			return nil, err
 		}
-		queryVector = vectors[0]
 		if s.semanticCache != nil {
 			queryEmbedding = float64ToFloat32(queryVector)
 		}
 	}
 
-	candidates, err := s.collectCandidatesForQueries(ctx, knowledgeBaseIDs, req, queryVector, searchQueries, params.candidateTopK, useHybrid, query)
+	candidates, err := s.collectCandidatesForQueries(ctx, index, req, queryVector, searchQueries, params.candidateTopK, useHybrid, query)
 	if err != nil {
 		return nil, err
 	}
-	candidates = s.filterRetrievedChunksToScope(req, knowledgeBaseIDs, candidates)
+	candidates = index.filterChunks(req, candidates)
 	selected := s.applySelectionStrategy(req, query, ctx, candidates, params)
 
 	if autoExpand && strings.TrimSpace(req.DocumentID) == "" && isLowConfidenceSelection(query, selected) {
@@ -6059,9 +6031,9 @@ func (s *AppService) retrieveRelevantChunksWithContext(ctx context.Context, req 
 			"fallback_enabled": expandUseHybrid,
 			"low_confidence":   true,
 		})
-		expandedCandidates, err := s.collectCandidatesForQueries(ctx, knowledgeBaseIDs, req, queryVector, searchQueries, expandedCandidateTopK, expandUseHybrid, query)
+		expandedCandidates, err := s.collectCandidatesForQueries(ctx, index, req, queryVector, searchQueries, expandedCandidateTopK, expandUseHybrid, query)
 		if err == nil {
-			expandedCandidates = s.filterRetrievedChunksToScope(req, knowledgeBaseIDs, expandedCandidates)
+			expandedCandidates = index.filterChunks(req, expandedCandidates)
 			expandedParams := params
 			expandedParams.perDocumentLimit++
 			expandedSelected := s.applySelectionStrategy(req, query, ctx, expandedCandidates, expandedParams)
@@ -6071,15 +6043,31 @@ func (s *AppService) retrieveRelevantChunksWithContext(ctx context.Context, req 
 		}
 	}
 
-	if s.semanticCache != nil && len(queryEmbedding) > 0 {
-		s.semanticCache.Set(cacheScope, queryEmbedding, query, selected)
+	return finish(candidates, selected)
+}
+
+func (s *AppService) embedRetrievalQuery(ctx context.Context, req model.ChatCompletionRequest, query string) ([]float64, error) {
+	startedAt := time.Now()
+	embedCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	vectors, err := s.rag.EmbedTexts(embedCtx, s.resolveEmbeddingConfig(req), []string{query}, s.qdrantVectorSize())
+	if err == nil && len(vectors) == 0 {
+		err = fmt.Errorf("embedding api returned no vectors")
 	}
-	logRetrievalMetrics(req, query, params, candidates, selected)
-	return selected, nil
+	if err != nil {
+		logRetrievalStageMetrics(req, query, "query_embedding", startedAt, map[string]any{"status": "error", "error": err})
+		return nil, err
+	}
+	logRetrievalStageMetrics(req, query, "query_embedding", startedAt, map[string]any{"status": "ok", "vector_size": len(vectors[0])})
+	return vectors[0], nil
 }
 
 func (s *AppService) retrievalCacheScope(req model.ChatCompletionRequest, knowledgeBaseIDs []string) string {
-	ids := append([]string(nil), knowledgeBaseIDs...)
+	return s.retrievalCacheScopeForIndex(req, s.readRetrievalIndex(knowledgeBaseIDs, req.DocumentID))
+}
+
+func (s *AppService) retrievalCacheScopeForIndex(req model.ChatCompletionRequest, index retrievalIndexSnapshot) string {
+	ids := append([]string(nil), index.knowledgeBaseIDs...)
 	sort.Strings(ids)
 	cfg := s.retrievalConfigForRequest(req)
 	embeddingCfg := s.resolveEmbeddingConfig(req)
@@ -6104,7 +6092,6 @@ func (s *AppService) retrievalCacheScope(req model.ChatCompletionRequest, knowle
 		embeddingCfg.Model,
 		fmt.Sprintf("%d", s.qdrantVectorSize()),
 	)
-	indexSignature := s.retrievalIndexSignature(ids)
 	return fmt.Sprintf(
 		"scope=%s|kb=%s|doc=%s|retrieval=%s|embedding=%s|index=%s",
 		knowledgeScope,
@@ -6112,7 +6099,7 @@ func (s *AppService) retrievalCacheScope(req model.ChatCompletionRequest, knowle
 		strings.TrimSpace(req.DocumentID),
 		retrievalSignature,
 		embeddingSignature,
-		indexSignature,
+		index.signature,
 	)
 }
 
@@ -6126,112 +6113,11 @@ func retrievalCacheSignature(parts ...string) string {
 	return hex.EncodeToString(encoded[:16])
 }
 
-func (s *AppService) retrievalIndexSignature(knowledgeBaseIDs []string) string {
-	digest := sha256.New()
-	if s == nil || s.state == nil {
-		encoded := digest.Sum(nil)
-		return hex.EncodeToString(encoded[:16])
-	}
-
-	s.state.Mu.RLock()
-	defer s.state.Mu.RUnlock()
-	for _, knowledgeBaseID := range knowledgeBaseIDs {
-		knowledgeBaseID = strings.TrimSpace(knowledgeBaseID)
-		knowledgeBase, ok := s.state.KnowledgeBases[knowledgeBaseID]
-		if !ok {
-			writeCacheSignaturePart(digest, "missing", knowledgeBaseID)
-			continue
-		}
-
-		documents := append([]model.Document(nil), knowledgeBase.Documents...)
-		sort.Slice(documents, func(i, j int) bool {
-			return strings.TrimSpace(documents[i].ID) < strings.TrimSpace(documents[j].ID)
-		})
-		writeCacheSignaturePart(digest, knowledgeBaseID, knowledgeBase.UpdatedAt, fmt.Sprintf("%d", knowledgeBase.CurrentIndexVersion))
-		for _, document := range documents {
-			writeCacheSignaturePart(
-				digest,
-				document.ID,
-				document.Status,
-				fmt.Sprintf("%d", document.Version),
-				document.IndexFence,
-				document.IndexOperationFence,
-				document.IndexOperationOwner,
-				fmt.Sprintf("%d", document.IndexOperationAttempt),
-				fmt.Sprintf("%t", document.DeletionPending),
-			)
-		}
-	}
-	encoded := digest.Sum(nil)
-	return hex.EncodeToString(encoded[:16])
-}
-
-func writeCacheSignaturePart(digest interface{ Write([]byte) (int, error) }, parts ...string) {
-	for _, part := range parts {
-		_, _ = digest.Write([]byte{0})
-		_, _ = digest.Write([]byte(part))
-	}
-}
-
 func (s *AppService) filterRetrievedChunksToScope(req model.ChatCompletionRequest, knowledgeBaseIDs []string, chunks []RetrievedChunk) []RetrievedChunk {
-	if s == nil || s.state == nil || len(chunks) == 0 {
+	if len(chunks) == 0 {
 		return nil
 	}
-
-	allowedKnowledgeBases := make(map[string]map[string]string, len(knowledgeBaseIDs))
-	s.state.Mu.RLock()
-	for _, knowledgeBaseID := range knowledgeBaseIDs {
-		knowledgeBaseID = strings.TrimSpace(knowledgeBaseID)
-		kb, ok := s.state.KnowledgeBases[knowledgeBaseID]
-		if !ok {
-			continue
-		}
-		documents := make(map[string]string, len(kb.Documents))
-		for _, document := range kb.Documents {
-			documentID := strings.TrimSpace(document.ID)
-			if documentID != "" && isRetrievableDocument(document) {
-				documents[documentID] = strings.TrimSpace(document.IndexFence)
-			}
-		}
-		allowedKnowledgeBases[knowledgeBaseID] = documents
-	}
-	s.state.Mu.RUnlock()
-
-	expectedDocumentID := strings.TrimSpace(req.DocumentID)
-	filtered := make([]RetrievedChunk, 0, len(chunks))
-	for _, chunk := range chunks {
-		knowledgeBaseID := strings.TrimSpace(chunk.KnowledgeBaseID)
-		documentID := strings.TrimSpace(chunk.DocumentID)
-		documents, allowed := allowedKnowledgeBases[knowledgeBaseID]
-		if !allowed || documentID == "" {
-			continue
-		}
-		expectedFence, allowed := documents[documentID]
-		if !allowed {
-			continue
-		}
-		if expectedDocumentID != "" && documentID != expectedDocumentID {
-			continue
-		}
-		chunkFence := strings.TrimSpace(chunk.IndexFence)
-		if expectedFence != "" && chunkFence != expectedFence {
-			continue
-		}
-		if expectedFence == "" && chunkFence != "" {
-			continue
-		}
-		filtered = append(filtered, chunk)
-	}
-	if len(filtered) != len(chunks) {
-		log.Printf(
-			"retrieval scope filter dropped %d/%d chunks for knowledgeBaseId=%q documentId=%q",
-			len(chunks)-len(filtered),
-			len(chunks),
-			strings.TrimSpace(req.KnowledgeBaseID),
-			expectedDocumentID,
-		)
-	}
-	return filtered
+	return s.readRetrievalIndex(knowledgeBaseIDs, req.DocumentID).filterChunks(req, chunks)
 }
 
 func (s *AppService) resolveRetrievalKnowledgeBaseIDs(req model.ChatCompletionRequest) ([]string, error) {

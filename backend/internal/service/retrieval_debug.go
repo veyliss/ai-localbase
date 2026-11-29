@@ -22,9 +22,13 @@ func (s *AppService) debugRetrieveVerboseWithContext(ctx context.Context, req mo
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	req.Embedding = s.resolveEmbeddingConfig(req)
-	if err := s.validateEmbeddingCompatibility(req, knowledgeBaseIDs); err != nil {
+	req = s.withRetrievalModelSnapshot(req)
+	index, err := s.validatedRetrievalIndex(req, knowledgeBaseIDs)
+	if err != nil {
 		return nil, nil, nil, err
+	}
+	if !index.hasDocuments() {
+		return nil, verboseDetails, nil, nil
 	}
 
 	params := s.resolveRetrievalParams(req)
@@ -45,21 +49,18 @@ func (s *AppService) debugRetrieveVerboseWithContext(ctx context.Context, req mo
 				mergeRetrievalQueries([]string{query}, rewriteResult.RewrittenQueries),
 				maxMultiQuerySearchQueries,
 			)
-			embeddingConfig := s.resolveEmbeddingConfig(req)
+			if err := s.confirmRetrievalIndex(index); err != nil {
+				return nil, nil, nil, err
+			}
+			embeddingConfig := req.ModelConfigSnapshot.Embedding
 
 			searchStart := time.Now()
 			seenChunkIDs := make(map[string]struct{})
 			for _, knowledgeBaseID := range knowledgeBaseIDs {
-				filter := map[string]any{}
-				if documentID := strings.TrimSpace(req.DocumentID); documentID != "" {
-					filter = map[string]any{
-						"must": []map[string]any{{
-							"key":   "document_id",
-							"match": map[string]any{"value": documentID},
-						}},
-					}
+				filter, searchable := index.queryFilter(knowledgeBaseID, index.documentID)
+				if !searchable {
+					continue
 				}
-				filter = s.withCurrentIndexFenceFilter(knowledgeBaseID, filter, req.DocumentID)
 				results, err := s.rag.MultiQuerySearchWithFilter(ctx, queries, knowledgeBaseID, params.candidateTopK, 0, embeddingConfig, filter)
 				if err != nil {
 					continue
@@ -99,13 +100,13 @@ func (s *AppService) debugRetrieveVerboseWithContext(ctx context.Context, req mo
 		verboseDetails.QueryEmbeddingMs = time.Since(embeddingStart).Milliseconds()
 
 		searchStart := time.Now()
-		candidates, err = s.collectCandidatesForQueries(ctx, knowledgeBaseIDs, req, queryVector, nil, params.candidateTopK, useHybrid, query)
+		candidates, err = s.collectCandidatesForQueries(ctx, index, req, queryVector, nil, params.candidateTopK, useHybrid, query)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		verboseDetails.VectorSearchMs = time.Since(searchStart).Milliseconds()
 	}
-	candidates = s.filterRetrievedChunksToScope(req, knowledgeBaseIDs, candidates)
+	candidates = index.filterChunks(req, candidates)
 
 	verboseDetails.CandidatesCount = len(candidates)
 	verboseDetails.TopCandidates = convertToDebugChunks(candidates, query, 5)
@@ -136,6 +137,9 @@ func (s *AppService) debugRetrieveVerboseWithContext(ctx context.Context, req mo
 	verboseDetails.TopAfterMMR = convertToDebugChunks(selected, query, 5)
 	verboseDetails.MMREffect = analyzeMMREffect(beforeMMR, selected, query)
 
+	if err := s.confirmRetrievalIndex(index); err != nil {
+		return nil, nil, nil, err
+	}
 	return selected, verboseDetails, queryVariants, nil
 }
 

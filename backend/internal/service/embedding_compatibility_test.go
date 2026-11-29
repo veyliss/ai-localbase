@@ -176,3 +176,95 @@ func TestKnowledgeBaseDocumentHealthReportsEmbeddingMismatch(t *testing.T) {
 		t.Fatalf("expected actionable embedding recommendation, got %q", health.Recommendation)
 	}
 }
+
+func TestEmbeddingCompatibilityIgnoresUnretrievableDocuments(t *testing.T) {
+	request := model.ChatCompletionRequest{Embedding: model.EmbeddingModelConfig{
+		Provider: "ollama", BaseURL: "http://localhost:11434", Model: "embed-v1",
+	}}
+	valid := model.Document{
+		ID: "valid", Status: "indexed", ChunkCount: 1,
+		EmbeddingFingerprint: embeddingConfigFingerprint(request.Embedding, 768),
+	}
+	failed := model.Document{ID: "failed", Status: "failed", ChunkCount: 1, EmbeddingFingerprint: "old"}
+	processing := model.Document{ID: "processing", Status: "processing", ChunkCount: 1}
+	deleting := model.Document{ID: "deleting", Status: "indexed", ChunkCount: 1, DeletionPending: true}
+	service := &AppService{
+		serverConfig: model.ServerConfig{QdrantVectorSize: 768},
+		state: &model.AppState{KnowledgeBases: map[string]model.KnowledgeBase{
+			"first":  {Documents: []model.Document{valid, failed}},
+			"second": {Documents: []model.Document{processing, deleting}},
+		}},
+	}
+	for _, ids := range [][]string{{"first"}, {"first", "second"}, {"second"}} {
+		index, err := service.validatedRetrievalIndex(request, ids)
+		if err != nil {
+			t.Fatalf("eligible index for %v: %v", ids, err)
+		}
+		if index.hasDocuments() != (ids[0] == "first") {
+			t.Fatalf("expected only the valid document to be searchable for %v", ids)
+		}
+		for _, id := range []string{failed.ID, processing.ID, deleting.ID} {
+			for _, knowledgeBaseID := range ids {
+				if _, ok := index.queryFilter(knowledgeBaseID, id); ok {
+					t.Fatalf("unretrievable document %s has a query filter", id)
+				}
+			}
+		}
+	}
+}
+
+func TestEmbeddingIndexIdentityAcceptsOnlySameOllamaHostAlias(t *testing.T) {
+	const original = "http://host.docker.internal:11434/models"
+	indexed := model.EmbeddingModelConfig{Provider: "ollama", BaseURL: original, Model: "embed-v1"}
+	service := &AppService{
+		serverConfig: model.ServerConfig{QdrantVectorSize: 768},
+		state: &model.AppState{KnowledgeBases: map[string]model.KnowledgeBase{
+			"kb-1": {Documents: []model.Document{{
+				ID: "doc-1", Status: "indexed", ChunkCount: 1,
+				EmbeddingFingerprint: embeddingConfigFingerprint(indexed, 768),
+			}}},
+		}},
+	}
+	for _, tc := range []struct {
+		name       string
+		baseURL    string
+		alias      string
+		provider   string
+		model      string
+		vectorSize int
+		accepted   bool
+	}{
+		{"saved endpoint", original, "", "ollama", "embed-v1", 768, true},
+		{"host localhost", "http://localhost:11434/models/", original, "ollama", "embed-v1", 768, true},
+		{"host IPv4 loopback", "http://127.0.0.1:11434/models", original, "ollama", "embed-v1", 768, true},
+		{"explicit internal identity required", "http://localhost:11434/models", "", "ollama", "embed-v1", 768, false},
+		{"remote endpoint", "http://other.invalid:11434/models", original, "ollama", "embed-v1", 768, false},
+		{"different port", "http://localhost:11435/models", original, "ollama", "embed-v1", 768, false},
+		{"different path", "http://localhost:11434/other", original, "ollama", "embed-v1", 768, false},
+		{"different scheme", "https://localhost:11434/models", original, "ollama", "embed-v1", 768, false},
+		{"query is not an alias", "http://localhost:11434/models?route=other", original, "ollama", "embed-v1", 768, false},
+		{"different provider", "http://localhost:11434/models", original, "openai", "embed-v1", 768, false},
+		{"different model", "http://localhost:11434/models", original, "ollama", "embed-v2", 768, false},
+		{"different dimension", "http://localhost:11434/models", original, "ollama", "embed-v1", 1024, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service.qdrant = &QdrantService{vectorSize: tc.vectorSize}
+			req := model.ChatCompletionRequest{
+				Embedding:             model.EmbeddingModelConfig{Provider: tc.provider, BaseURL: tc.baseURL, Model: tc.model},
+				EmbeddingIndexBaseURL: tc.alias,
+			}
+			err := service.validateEmbeddingCompatibility(req, []string{"kb-1"})
+			if (err == nil) != tc.accepted {
+				t.Fatalf("accepted %v, expected %v: %v", err == nil, tc.accepted, err)
+			}
+		})
+	}
+
+	var externalRequest model.ChatCompletionRequest
+	if err := json.Unmarshal([]byte(`{"EmbeddingIndexBaseURL":"http://host.docker.internal:11434"}`), &externalRequest); err != nil {
+		t.Fatal(err)
+	}
+	if externalRequest.EmbeddingIndexBaseURL != "" {
+		t.Fatal("public request set the internal index identity")
+	}
+}

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -382,7 +384,12 @@ func TestRealEvalRetrievalKeepsUpstreamDetailsOutOfReports(t *testing.T) {
 		QdrantVectorSize:  3,
 		OllamaBaseURL:     server.URL,
 	}
-	app := service.NewAppService(service.NewQdrantService(cfg), nil, nil, cfg)
+	statePath := filepath.Join(t.TempDir(), "app-state.json")
+	state := fmt.Sprintf(`{"config":{"embedding":{"provider":"ollama","baseUrl":%q,"model":"synthetic-embedding"}},"knowledgeBases":{"kb-test":{"id":"kb-test","documents":[{"id":"doc-test","status":"indexed"}]}}}`, server.URL)
+	if err := os.WriteFile(statePath, []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := service.NewAppService(service.NewQdrantService(cfg), service.NewAppStateStore(statePath), nil, cfg)
 	kbID, err := app.ResolveKnowledgeBaseID("")
 	if err != nil {
 		t.Fatal(err)
@@ -408,6 +415,23 @@ func TestRealEvalRetrievalKeepsUpstreamDetailsOutOfReports(t *testing.T) {
 		if strings.Contains(record.Error, detail) || strings.Contains(record.FailureReason, detail) {
 			t.Fatal("upstream details must not appear in a case report")
 		}
+	}
+}
+
+func TestEvalEmbeddingConnectionOverrideKeepsOriginalIndexEndpoint(t *testing.T) {
+	const source = "http://host.docker.internal:11434"
+	const connection = "http://localhost:11434"
+	cfg := model.ServerConfig{OllamaBaseURL: source, IndexedContentDir: t.TempDir(), StagingDir: t.TempDir()}
+	runtime := &realEvalRuntime{appService: service.NewAppService(nil, nil, nil, cfg)}
+	configured, indexed := runtime.evalEmbeddingConfig()
+	if configured.BaseURL != source || indexed != "" {
+		t.Fatalf("unexpected default embedding endpoints: %q, %q", configured.BaseURL, indexed)
+	}
+	runtime.overrides.evalEmbeddingBaseURL = connection
+	transport, indexed := runtime.evalEmbeddingConfig()
+	configured.BaseURL = connection
+	if transport != configured || indexed != source {
+		t.Fatal("connection override must preserve the configured model and index endpoint")
 	}
 }
 

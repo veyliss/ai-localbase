@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -233,15 +235,18 @@ func (o *RetrievalOrchestrator) debugWithModels(ctx context.Context, req model.R
 	var chunks []RetrievedChunk
 	var queryVariants []string
 	structuredUsed := false
-	var structuredErr error
-	var err error
 
-	if structuredChunks, ok, retrieveErr := service.retrieveStructuredDataChunksWithContext(ctx, chatReq); retrieveErr != nil {
-		structuredErr = retrieveErr
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return model.RetrievalDebugResponse{}, ctxErr
-		}
-	} else if ok {
+	structuredChunks, applicable, structuredErr := service.retrieveStructuredDataChunksWithContext(ctx, chatReq)
+	if ctx.Err() != nil {
+		return model.RetrievalDebugResponse{}, ctx.Err()
+	}
+	// Scope validation precedes table selection. Only a failed table read can
+	// fall back to vectors; an invalid scope must be reported to the caller.
+	if structuredErr != nil && !applicable {
+		return model.RetrievalDebugResponse{}, structuredErr
+	}
+	var err error
+	if applicable && structuredErr == nil {
 		chunks = structuredChunks
 		structuredUsed = true
 		if req.Verbose {
@@ -254,13 +259,22 @@ func (o *RetrievalOrchestrator) debugWithModels(ctx context.Context, req model.R
 	} else if req.Verbose {
 		chunks, verboseDetails, queryVariants, err = service.debugRetrieveVerboseWithContext(ctx, chatReq, query)
 	} else {
-		chunks, err = o.evaluateRaw(ctx, chatReq)
+		chunks, err = service.retrieveRelevantChunksWithContext(ctx, chatReq, nil)
 	}
 	if err != nil {
+		if structuredErr != nil {
+			return model.RetrievalDebugResponse{}, fmt.Errorf("结构化数据读取失败，向量回退失败：%w", err)
+		}
 		return model.RetrievalDebugResponse{}, err
 	}
 
 	chunks, gateStats := applyEvidenceGateWithStats(query, chunks)
+	if structuredErr != nil && len(chunks) == 0 {
+		if errors.Is(structuredErr, fs.ErrNotExist) {
+			return model.RetrievalDebugResponse{}, errors.New("结构化数据源文件缺失，向量回退未取得有效证据")
+		}
+		return model.RetrievalDebugResponse{}, errors.New("结构化数据读取失败，向量回退未取得有效证据")
+	}
 	if verboseDetails != nil {
 		verboseDetails.AfterEvidenceGateCount = gateStats.OutputCount
 		verboseDetails.TopAfterEvidenceGate = convertToDebugChunks(chunks, query, 5)

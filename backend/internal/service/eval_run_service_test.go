@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -26,11 +27,60 @@ func TestEvalRunKeepsValidCasesWhenAnotherScopeDisappears(t *testing.T) {
 	})
 	s.state.EvalDatasets[dataset.ID] = dataset
 	run, err := s.RunEvalDataset(dataset.ID, model.RunEvalDatasetRequest{})
-	if err != nil || len(run.Cases) != 2 || !run.Cases[0].Hit || run.Cases[1].Error == "" {
+	if err != nil || len(run.Cases) != 2 || !run.Cases[0].Hit || !strings.Contains(run.Cases[1].Error, "knowledge base not found") {
 		t.Fatalf("one invalid scope must leave other cases usable: %#v, %v", run.Cases, err)
 	}
 	if run.ComparisonFingerprint != "" || !strings.Contains(run.ComparisonUnavailableReason, "范围") {
 		t.Fatalf("invalid scope must disable comparison: %+v", run)
+	}
+}
+
+func TestEvalRunStructuredFallback(t *testing.T) {
+	var searchStatus atomic.Int32
+	s, dataset := newScopedEvalTestService(t, &searchStatus)
+	path := filepath.Join(t.TempDir(), "example.csv")
+	if err := os.WriteFile(path, []byte("name,value\nsynthetic,evidence\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kb := s.state.KnowledgeBases[dataset.KnowledgeBaseID]
+	kb.Documents[0].Name, kb.Documents[0].Path = "example.csv", path
+	kb.Documents[0].KnowledgeBaseID = kb.ID
+	s.state.KnowledgeBases[kb.ID] = kb
+	dataset.Items[0].Question = "synthetic evidence 表格共有多少数据行？"
+	s.state.EvalDatasets[dataset.ID] = dataset
+	run := func() model.RunEvalDatasetResponse {
+		t.Helper()
+		result, err := s.RunEvalDataset(dataset.ID, model.RunEvalDatasetRequest{})
+		if err != nil || len(result.Cases) != 1 {
+			t.Fatalf("run returned %d cases, error %v", len(result.Cases), err)
+		}
+		return result
+	}
+	valid := run()
+	if !valid.Cases[0].Hit || valid.ComparisonFingerprint == "" {
+		t.Fatalf("expected valid structured result, got %+v", valid.Cases[0])
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	fallback := run()
+	items := fallback.Cases[0].Retrieved
+	if !fallback.Cases[0].Hit || fallback.ComparisonFingerprint != valid.ComparisonFingerprint || len(items) != 1 || items[0].ID != "chunk-1" {
+		t.Fatalf("expected comparable vector fallback, got %+v", fallback.Cases[0])
+	}
+	searchStatus.Store(http.StatusNoContent)
+	empty := run()
+	if !strings.Contains(empty.Cases[0].Error, "源文件缺失") || strings.Contains(empty.Cases[0].Error, path) || empty.ComparisonFingerprint != "" {
+		t.Fatalf("missing file and empty fallback should be a diagnostic failure: %+v", empty.Cases[0])
+	}
+	searchStatus.Store(http.StatusServiceUnavailable)
+	outage := run()
+	saved, err := s.store.Load()
+	if err != nil || saved == nil {
+		t.Fatalf("reload evaluation history: %v", err)
+	}
+	if !strings.Contains(outage.Cases[0].Error, "向量回退失败") || saved.EvalRuns[outage.RunID].ComparisonUnavailableReason != evalRunRuntimeErrorReason {
+		t.Fatalf("fallback outage must be excluded from trends: %+v", outage.Cases[0])
 	}
 }
 

@@ -55,7 +55,7 @@ func extractPDFTextWithContext(ctx context.Context, path string) (string, error)
 	defer cancel()
 	// pdftotext retains its precedence when installed, particularly for CJK PDFs.
 	if command, err := exec.LookPath("pdftotext"); err == nil {
-		content, err := runPDFTextParser(ctx, command, []string{"-enc", "UTF-8", "-layout", path, "-"}, maxDocumentTextBytes)
+		content, err := runPoppler(ctx, command, path)
 		if cause := pdfExtractionContextError(ctx); cause != nil {
 			return "", cause
 		}
@@ -74,6 +74,10 @@ func extractPDFTextWithContext(ctx context.Context, path string) (string, error)
 	}
 
 	return extractPDFTextWithGoLib(ctx, path, maxDocumentTextBytes)
+}
+
+func popplerArgs(path string) []string {
+	return []string{"-enc", "UTF-8", "-layout", path, "-"}
 }
 
 func extractPDFTextWithGoLib(ctx context.Context, path string, limit int) (string, error) {

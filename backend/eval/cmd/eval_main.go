@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -36,59 +38,77 @@ type realEvalRuntime struct {
 }
 
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := runEval(ctx, os.Args[1:])
+	stop()
+	os.Exit(code)
+}
+
+func runEval(ctx context.Context, args []string) int {
+	flags := flag.NewFlagSet("eval", flag.ContinueOnError)
 	var (
-		dataset                        = flag.String("dataset", "eval/data/ground_truth_v1.small.json", "评估数据集 JSON 文件路径")
-		outputDir                      = flag.String("output", "eval/results", "报告输出目录")
-		hitThreshold                   = flag.Float64("hit-threshold", 0.5, "命中文本匹配阈值 (0-1)")
-		mockMode                       = flag.Bool("mock", true, "使用 mock 检索和生成函数（用于 CI/测试）")
-		realLLM                        = flag.Bool("real-llm", false, "真实模式下调用真实 LLM 生成答案")
-		runPrefix                      = flag.String("run-prefix", "", "报告运行前缀；默认 mock 为 eval，真实模式为 baseline")
-		runLabel                       = flag.String("run-label", "", "报告运行标签；会追加到报告文件名中")
-		evalKnowledgeBaseID            = flag.String("eval-kb-id", "", "真实模式下覆盖评估知识库 ID")
-		retrievalTopKDocument          = flag.Int("retrieval-topk-document", -1, "真实模式下覆盖文档范围 finalTopK")
-		retrievalCandidateTopKDocument = flag.Int("retrieval-candidate-topk-document", -1, "真实模式下覆盖文档范围 candidateTopK")
-		retrievalTopKKnowledgeBase     = flag.Int("retrieval-topk-kb", -1, "真实模式下覆盖知识库范围 finalTopK")
-		retrievalCandidateTopKAllDocs  = flag.Int("retrieval-candidate-topk-all-docs", -1, "真实模式下覆盖知识库范围 candidateTopK")
-		retrievalMaxChunksPerDocument  = flag.Int("retrieval-max-chunks-per-document", -1, "真实模式下覆盖每文档最大 chunk 数")
-		retrievalMaxContextChars       = flag.Int("retrieval-max-context-chars", -1, "真实模式下覆盖上下文最大字符数")
-		retrievalAutoExpand            = flag.String("retrieval-auto-expand", "", "真实模式下覆盖自动扩召回开关，可选 true/false")
-		retrievalSearchMode            = flag.String("retrieval-search-mode", "", "真实模式下覆盖检索模式，可选 auto/dense/hybrid")
-		retrievalRerankStrategy        = flag.String("retrieval-rerank-strategy", "", "真实模式下覆盖重排策略，可选 keyword/semantic")
-		retrievalQueryRewrite          = flag.String("retrieval-query-rewrite", "", "真实模式下覆盖查询改写开关，可选 true/false")
-		retrievalQueryRewriteVariants  = flag.Int("retrieval-query-rewrite-max-variants", -1, "真实模式下覆盖查询改写最大变体数")
-		evalEmbeddingBaseURL           = flag.String("eval-embedding-base-url", "", "真实模式下覆盖评估请求使用的 Embedding Base URL")
-		evalChatBaseURL                = flag.String("eval-chat-base-url", "", "真实模式下覆盖评估请求使用的 Chat Base URL")
-		evalPathMap                    = flag.String("eval-path-map", "", "真实模式下临时映射 app-state 中的文档路径，格式 from=to，多个映射用逗号分隔")
-		evalFixtureManifest            = flag.String("eval-fixture-manifest", "auto", "评测 fixture manifest 路径；auto 会为 public-v1/hard-v1 数据集自动发现，none 表示关闭")
-		evalAllowMissingSources        = flag.Bool("eval-allow-missing-sources", false, "真实模式下允许数据集 source_documents 引用不存在的知识库或文档")
-		evalAllowFixtureMismatch       = flag.Bool("eval-allow-fixture-mismatch", false, "允许 fixture 与当前索引不一致并继续评估；结果会被标记为不可信")
-		includeDisabled                = flag.Bool("include-disabled", false, "包含 disabled 或 rejected 的评估用例；默认只运行启用样本")
-		evalConcurrency                = flag.Int("eval-concurrency", 1, "评估并发数；默认 1，适合真实模式逐步放大")
+		dataset                        = flags.String("dataset", "eval/data/ground_truth_v1.small.json", "评估数据集 JSON 文件路径")
+		outputDir                      = flags.String("output", "eval/results", "报告输出目录")
+		hitThreshold                   = flags.Float64("hit-threshold", 0.5, "命中文本匹配阈值 (0-1)")
+		mockMode                       = flags.Bool("mock", true, "使用 mock 检索和生成函数（用于 CI/测试）")
+		realLLM                        = flags.Bool("real-llm", false, "真实模式下调用真实 LLM 生成答案")
+		runPrefix                      = flags.String("run-prefix", "", "报告运行前缀；默认 mock 为 eval，真实模式为 baseline")
+		runLabel                       = flags.String("run-label", "", "报告运行标签；会追加到报告文件名中")
+		evalKnowledgeBaseID            = flags.String("eval-kb-id", "", "真实模式下覆盖评估知识库 ID")
+		retrievalTopKDocument          = flags.Int("retrieval-topk-document", -1, "真实模式下覆盖文档范围 finalTopK")
+		retrievalCandidateTopKDocument = flags.Int("retrieval-candidate-topk-document", -1, "真实模式下覆盖文档范围 candidateTopK")
+		retrievalTopKKnowledgeBase     = flags.Int("retrieval-topk-kb", -1, "真实模式下覆盖知识库范围 finalTopK")
+		retrievalCandidateTopKAllDocs  = flags.Int("retrieval-candidate-topk-all-docs", -1, "真实模式下覆盖知识库范围 candidateTopK")
+		retrievalMaxChunksPerDocument  = flags.Int("retrieval-max-chunks-per-document", -1, "真实模式下覆盖每文档最大 chunk 数")
+		retrievalMaxContextChars       = flags.Int("retrieval-max-context-chars", -1, "真实模式下覆盖上下文最大字符数")
+		retrievalAutoExpand            = flags.String("retrieval-auto-expand", "", "真实模式下覆盖自动扩召回开关，可选 true/false")
+		retrievalSearchMode            = flags.String("retrieval-search-mode", "", "真实模式下覆盖检索模式，可选 auto/dense/hybrid")
+		retrievalRerankStrategy        = flags.String("retrieval-rerank-strategy", "", "真实模式下覆盖重排策略，可选 keyword/semantic")
+		retrievalQueryRewrite          = flags.String("retrieval-query-rewrite", "", "真实模式下覆盖查询改写开关，可选 true/false")
+		retrievalQueryRewriteVariants  = flags.Int("retrieval-query-rewrite-max-variants", -1, "真实模式下覆盖查询改写最大变体数")
+		evalEmbeddingBaseURL           = flags.String("eval-embedding-base-url", "", "真实模式下覆盖评估请求使用的 Embedding Base URL")
+		evalChatBaseURL                = flags.String("eval-chat-base-url", "", "真实模式下覆盖评估请求使用的 Chat Base URL")
+		evalPathMap                    = flags.String("eval-path-map", "", "真实模式下临时映射 app-state 中的文档路径，格式 from=to，多个映射用逗号分隔")
+		evalFixtureManifest            = flags.String("eval-fixture-manifest", "auto", "评测 fixture manifest 路径；auto 会为 public-v1/hard-v1 数据集自动发现，none 表示关闭")
+		evalAllowMissingSources        = flags.Bool("eval-allow-missing-sources", false, "真实模式下允许数据集 source_documents 引用不存在的知识库或文档")
+		evalAllowFixtureMismatch       = flags.Bool("eval-allow-fixture-mismatch", false, "允许 fixture 与当前索引不一致并继续评估；结果会被标记为不可信")
+		includeDisabled                = flags.Bool("include-disabled", false, "包含 disabled 或 rejected 的评估用例；默认只运行启用样本")
+		evalConcurrency                = flags.Int("eval-concurrency", 1, "评估并发数；默认 1，适合真实模式逐步放大")
 	)
-	flag.Parse()
+	if err := flags.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
 
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
 	log.Printf("[eval] 开始评估，数据集: %s", *dataset)
 
 	ds, err := offline.LoadDataset(*dataset)
 	if err != nil {
-		log.Fatalf("[eval] 加载数据集失败: %v", err)
+		log.Printf("[eval] 加载数据集失败: %v", err)
+		return 1
 	}
 	if err := ds.Validate(); err != nil {
-		log.Fatalf("[eval] 数据集验证失败: %v", err)
+		log.Printf("[eval] 数据集验证失败: %v", err)
+		return 1
 	}
 	fixtureManifestPath, err := resolveEvalFixtureManifestPath(*evalFixtureManifest, *dataset)
 	if err != nil {
-		log.Fatalf("[eval] 解析 fixture manifest 失败: %v", err)
+		log.Printf("[eval] 解析 fixture manifest 失败: %v", err)
+		return 1
 	}
 	var fixtureManifest *offline.FixtureManifest
 	if fixtureManifestPath != "" {
 		fixtureManifest, err = offline.LoadFixtureManifest(fixtureManifestPath)
 		if err != nil {
-			log.Fatalf("[eval] 加载 fixture manifest 失败: %v", err)
+			log.Printf("[eval] 加载 fixture manifest 失败: %v", err)
+			return 1
 		}
 		if err := fixtureManifest.ValidateDataset(fixtureManifestPath, ds); err != nil {
-			log.Fatalf("[eval] fixture manifest 与数据集不一致: %v", err)
+			log.Printf("[eval] fixture manifest 与数据集不一致: %v", err)
+			return 1
 		}
 		log.Printf("[eval] 已加载 fixture manifest: %s (version=%s)", fixtureManifestPath, fixtureManifest.Version)
 	} else {
@@ -99,13 +119,15 @@ func main() {
 		ds = ds.EnabledCases()
 		log.Printf("[eval] 已过滤禁用样本: %d -> %d", before, len(ds.Cases))
 		if len(ds.Cases) == 0 {
-			log.Fatalf("[eval] 过滤禁用样本后没有可运行用例")
+			log.Printf("[eval] 过滤禁用样本后没有可运行用例")
+			return 1
 		}
 	}
 	log.Printf("[eval] 已加载 %d 个用例", len(ds.Cases))
 
 	if err := os.MkdirAll(*outputDir, 0o755); err != nil {
-		log.Fatalf("[eval] 创建输出目录失败 (%s): %v", *outputDir, err)
+		log.Printf("[eval] 创建输出目录失败 (%s): %v", *outputDir, err)
+		return 1
 	}
 
 	var retrievalFn offline.RetrievalFunc
@@ -139,11 +161,13 @@ func main() {
 			evalAllowMissingSources:        *evalAllowMissingSources,
 		})
 		if err != nil {
-			log.Fatalf("[eval] 解析评估参数覆盖失败: %v", err)
+			log.Printf("[eval] 解析评估参数覆盖失败: %v", err)
+			return 1
 		}
-		runtime, err := newRealEvalRuntime(context.Background(), ds, *realLLM, overrides, fixtureManifestPath, fixtureManifest)
+		runtime, err := newRealEvalRuntime(ctx, ds, *realLLM, overrides, fixtureManifestPath, fixtureManifest)
 		if err != nil {
-			log.Fatalf("[eval] 初始化真实评估模式失败: %v", err)
+			log.Printf("[eval] 初始化真实评估模式失败: %v", err)
+			return 1
 		}
 		defer runtime.Close()
 		log.Printf("[eval] 真实模式配置: evalKnowledgeBaseID=%q retrieval(topKDoc=%d candidateDoc=%d topKKB=%d candidateAll=%d perDocLimit=%d maxContextChars=%d autoExpand=%v)",
@@ -182,10 +206,10 @@ func main() {
 	log.Printf("[eval] 评估并发数: %d", cfg.MaxConcurrency)
 	evaluator := offline.NewEvaluator(retrievalFn, generationFn, cfg)
 
-	ctx := context.Background()
 	results, err := evaluator.Run(ctx, ds)
 	if err != nil {
-		log.Fatalf("[eval] 评估运行失败: %v", err)
+		log.Printf("[eval] 评估运行失败: %v", err)
+		return 1
 	}
 	log.Printf("[eval] 评估完成，共 %d 个用例", len(results))
 
@@ -196,13 +220,15 @@ func main() {
 
 	jsonPath := filepath.Join(*outputDir, runID+".json")
 	if err := rpt.WriteJSON(jsonPath); err != nil {
-		log.Fatalf("[eval] 写入 JSON 报告失败: %v", err)
+		log.Printf("[eval] 写入 JSON 报告失败: %v", err)
+		return 1
 	}
 	log.Printf("[eval] JSON 报告已写入: %s", jsonPath)
 
 	mdPath := filepath.Join(*outputDir, runID+".md")
 	if err := rpt.WriteMarkdown(mdPath); err != nil {
-		log.Fatalf("[eval] 写入 Markdown 报告失败: %v", err)
+		log.Printf("[eval] 写入 Markdown 报告失败: %v", err)
+		return 1
 	}
 	log.Printf("[eval] Markdown 报告已写入: %s", mdPath)
 
@@ -210,8 +236,9 @@ func main() {
 
 	if reason := evalFailureReason(rpt); reason != "" {
 		log.Printf("[eval] %s", reason)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func evalFailureReason(rpt *report.Report) string {

@@ -39,6 +39,7 @@ func (o *RetrievalOrchestrator) BuildContext(ctx context.Context, req model.Chat
 
 	service := o.appService
 	ctx = normalizeServiceContext(ctx)
+	req = service.withRetrievalConfigSnapshot(req)
 	chunks, err := o.Evaluate(ctx, req)
 	if err != nil {
 		return "", nil, err
@@ -62,7 +63,7 @@ func (s *AppService) buildRetrievedContext(ctx context.Context, req model.ChatCo
 		"remaining_chunks": len(chunks),
 	})
 
-	maxContextChars := s.retrievalMaxContextChars()
+	maxContextChars := s.retrievalConfigForRequest(req).MaxContextChars
 	compressedContext := ""
 	if s.contextCompressor != nil && maxContextChars > 0 && chunksTotalChars(chunks) > maxContextChars {
 		compressStartedAt := time.Now()
@@ -200,10 +201,10 @@ func (o *RetrievalOrchestrator) Debug(ctx context.Context, req model.RetrievalDe
 	if o == nil || o.appService == nil {
 		return model.RetrievalDebugResponse{}, fmt.Errorf("retrieval orchestrator is unavailable")
 	}
-	return o.debugWithModels(ctx, req, o.appService.currentChatConfig(), o.appService.currentEmbeddingConfig())
+	return o.debugWithModels(ctx, req, nil)
 }
 
-func (o *RetrievalOrchestrator) debugWithModels(ctx context.Context, req model.RetrievalDebugRequest, chatConfig model.ChatModelConfig, embeddingConfig model.EmbeddingModelConfig) (model.RetrievalDebugResponse, error) {
+func (o *RetrievalOrchestrator) debugWithModels(ctx context.Context, req model.RetrievalDebugRequest, models *model.ModelConfigSnapshot) (model.RetrievalDebugResponse, error) {
 	service := o.appService
 	ctx = normalizeServiceContext(ctx)
 	query := strings.TrimSpace(req.Query)
@@ -219,18 +220,14 @@ func (o *RetrievalOrchestrator) debugWithModels(ctx context.Context, req model.R
 		RerankStrategy:          req.RerankStrategy,
 		EnableQueryRewrite:      req.EnableQueryRewrite,
 		QueryRewriteMaxVariants: req.QueryRewriteMaxVariants,
-		Config:                  chatConfig,
-		Embedding:               embeddingConfig,
-		ModelConfigSnapshot: &model.ModelConfigSnapshot{
-			Chat:      chatConfig,
-			Embedding: embeddingConfig,
-		},
+		ModelConfigSnapshot:     models,
 		Messages: []model.ChatMessage{{
 			Role:    "user",
 			Content: query,
 		}},
 	}
 
+	chatReq = service.withRetrievalConfigSnapshot(chatReq)
 	var verboseDetails *model.RetrievalDebugVerboseDetails
 	var chunks []RetrievedChunk
 	var queryVariants []string

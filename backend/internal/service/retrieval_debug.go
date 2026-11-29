@@ -22,7 +22,7 @@ func (s *AppService) debugRetrieveVerboseWithContext(ctx context.Context, req mo
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	req = s.withRetrievalModelSnapshot(req)
+	req = s.withRetrievalConfigSnapshot(req)
 	index, err := s.validatedRetrievalIndex(req, knowledgeBaseIDs)
 	if err != nil {
 		return nil, nil, nil, err

@@ -1054,7 +1054,7 @@ func TestEvalRunPinsModelConfigurationAcrossCases(t *testing.T) {
 			}
 			service.rag.SetQdrantService(service.qdrant)
 			before := service.evalRunComparisonSnapshot(dataset, false)
-			if before.chatConfig.ContextMessageLimit != 12 || before.embeddingConfig != embedding {
+			if before.models.Chat.ContextMessageLimit != 12 || before.models.Embedding != embedding {
 				t.Fatalf("snapshot differs from runtime model defaults: %+v", before)
 			}
 			enabled := true

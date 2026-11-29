@@ -136,7 +136,7 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 			debugReq.KnowledgeBaseID = firstEvalSourceKnowledgeBaseID(item)
 		}
 
-		response, err := s.retrievalBoundary().debugWithModels(ctx, debugReq, comparisonSnapshot.chatConfig, comparisonSnapshot.embeddingConfig)
+		response, err := s.retrievalBoundary().debugWithModels(ctx, debugReq, &comparisonSnapshot.models)
 		if runSearchMode == "" && strings.TrimSpace(response.SearchMode) != "" {
 			runSearchMode = response.SearchMode
 		}
@@ -221,9 +221,8 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 }
 
 type evalRunSnapshot struct {
-	fingerprint     string
-	chatConfig      model.ChatModelConfig
-	embeddingConfig model.EmbeddingModelConfig
+	fingerprint string
+	models      model.ModelConfigSnapshot
 }
 
 type evalIndexSnapshot struct {
@@ -305,21 +304,9 @@ func (s *AppService) evalRunComparisonSnapshot(dataset model.EvalDataset, includ
 		}
 	}
 	s.state.Mu.RUnlock()
-	contextMessageLimit := chat.ContextMessageLimit
-	if contextMessageLimit <= 0 {
-		contextMessageLimit = 12
-	}
-	snapshot := evalRunSnapshot{
-		chatConfig: model.ChatModelConfig{
-			Provider: strings.TrimSpace(chat.Provider), BaseURL: strings.TrimSpace(chat.BaseURL),
-			Model: strings.TrimSpace(chat.Model), APIKey: strings.TrimSpace(chat.APIKey),
-			Temperature: chat.Temperature, ContextMessageLimit: contextMessageLimit,
-		},
-		embeddingConfig: model.EmbeddingModelConfig{
-			Provider: strings.TrimSpace(embedding.Provider), BaseURL: strings.TrimSpace(embedding.BaseURL),
-			Model: strings.TrimSpace(embedding.Model), APIKey: strings.TrimSpace(embedding.APIKey),
-		},
-	}
+	snapshot := evalRunSnapshot{models: model.ModelConfigSnapshot{
+		Chat: chatModelConfig(chat), Embedding: embeddingModelConfig(embedding),
+	}}
 	if !scopeValid {
 		return snapshot
 	}

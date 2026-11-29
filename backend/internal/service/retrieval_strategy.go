@@ -64,20 +64,20 @@ func resolveRetrievalParamsWithConfig(req model.ChatCompletionRequest, cfg model
 }
 
 func (s *AppService) currentRetrievalConfig() model.RetrievalConfig {
-	if s == nil || s.state == nil {
-		if s == nil {
-			return defaultRetrievalConfig(model.ServerConfig{})
-		}
-		return defaultRetrievalConfig(s.serverConfig)
+	if s == nil {
+		return defaultRetrievalConfig(model.ServerConfig{})
 	}
-	s.state.Mu.RLock()
-	cfg := s.state.Config.Retrieval
-	s.state.Mu.RUnlock()
-	return normalizeRetrievalConfig(cfg, s.serverConfig)
+	return normalizeRetrievalConfig(s.storedConfigSnapshot().Retrieval, s.serverConfig)
 }
 
 func (s *AppService) retrievalConfigForRequest(req model.ChatCompletionRequest) model.RetrievalConfig {
-	cfg := s.currentRetrievalConfig()
+	if req.RetrievalConfigSnapshot != nil {
+		return *req.RetrievalConfigSnapshot
+	}
+	return effectiveRetrievalConfig(req, s.currentRetrievalConfig())
+}
+
+func effectiveRetrievalConfig(req model.ChatCompletionRequest, cfg model.RetrievalConfig) model.RetrievalConfig {
 	if strategy := normalizeRerankStrategy(req.RerankStrategy); strategy != "" {
 		cfg.RerankStrategy = strategy
 	}
@@ -87,7 +87,7 @@ func (s *AppService) retrievalConfigForRequest(req model.ChatCompletionRequest) 
 	if req.QueryRewriteMaxVariants > 0 {
 		cfg.QueryRewriteMaxVariants = minInt(maxInt(req.QueryRewriteMaxVariants, 1), 5)
 	}
-	return normalizeRetrievalConfig(cfg, s.serverConfig)
+	return cfg
 }
 
 func (s *AppService) resolveRetrievalParams(req model.ChatCompletionRequest) retrievalParams {
@@ -104,21 +104,6 @@ func (s *AppService) resolveRetrievalParams(req model.ChatCompletionRequest) ret
 		finalTopK:        cfg.TopKKnowledgeBase,
 		perDocumentLimit: cfg.MaxChunksPerDocument,
 	}
-}
-
-func (s *AppService) retrievalMaxContextChars() int {
-	cfg := s.currentRetrievalConfig()
-	if cfg.MaxContextChars <= 0 {
-		return 2400
-	}
-	return cfg.MaxContextChars
-}
-
-func (s *AppService) retrievalAutoExpandEnabled() bool {
-	if s == nil {
-		return false
-	}
-	return s.currentRetrievalConfig().EnableLowConfidenceBoost
 }
 
 func (s *AppService) queryRewriteEnabled() bool {
@@ -1771,7 +1756,7 @@ func (s *AppService) shouldUseHybridSearch(req model.ChatCompletionRequest) bool
 	if mode == "hybrid" {
 		return true
 	}
-	retrievalConfig := s.currentRetrievalConfig()
+	retrievalConfig := s.retrievalConfigForRequest(req)
 	if !retrievalConfig.HybridSearchEnabled {
 		return false
 	}
@@ -1812,11 +1797,11 @@ func normalizeRerankStrategy(strategy string) string {
 	}
 }
 
-func (s *AppService) shouldUseHybridFallback(selected []RetrievedChunk) bool {
+func (s *AppService) shouldUseHybridFallback(req model.ChatCompletionRequest, selected []RetrievedChunk) bool {
 	if s == nil {
 		return false
 	}
-	if !s.currentRetrievalConfig().HybridSearchEnabled {
+	if !s.retrievalConfigForRequest(req).HybridSearchEnabled {
 		return false
 	}
 	return len(selected) == 0 || selectionQuality(selected) < 0.55

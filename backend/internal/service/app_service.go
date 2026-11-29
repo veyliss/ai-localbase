@@ -5135,33 +5135,45 @@ func (s *AppService) deleteKnowledgeBaseCollection(knowledgeBaseID string) error
 	return nil
 }
 
-func (s *AppService) currentEmbeddingConfig() model.EmbeddingModelConfig {
+// Copy the persisted settings under one lock so a request cannot observe a
+// mixture of model endpoints, credentials and retrieval limits from two saves.
+func (s *AppService) storedConfigSnapshot() model.AppConfig {
+	if s == nil || s.state == nil {
+		return model.AppConfig{}
+	}
 	s.state.Mu.RLock()
 	defer s.state.Mu.RUnlock()
+	return s.state.Config
+}
 
+func (s *AppService) currentEmbeddingConfig() model.EmbeddingModelConfig {
+	return embeddingModelConfig(s.storedConfigSnapshot().Embedding)
+}
+
+func embeddingModelConfig(config model.EmbeddingConfig) model.EmbeddingModelConfig {
 	return model.EmbeddingModelConfig{
-		Provider: strings.TrimSpace(s.state.Config.Embedding.Provider),
-		BaseURL:  strings.TrimSpace(s.state.Config.Embedding.BaseURL),
-		Model:    strings.TrimSpace(s.state.Config.Embedding.Model),
-		APIKey:   strings.TrimSpace(s.state.Config.Embedding.APIKey),
+		Provider: strings.TrimSpace(config.Provider),
+		BaseURL:  strings.TrimSpace(config.BaseURL),
+		Model:    strings.TrimSpace(config.Model),
+		APIKey:   strings.TrimSpace(config.APIKey),
 	}
 }
 
 func (s *AppService) currentChatConfig() model.ChatModelConfig {
-	s.state.Mu.RLock()
-	defer s.state.Mu.RUnlock()
+	return chatModelConfig(s.storedConfigSnapshot().Chat)
+}
 
-	contextMessageLimit := s.state.Config.Chat.ContextMessageLimit
+func chatModelConfig(config model.ChatConfig) model.ChatModelConfig {
+	contextMessageLimit := config.ContextMessageLimit
 	if contextMessageLimit <= 0 {
 		contextMessageLimit = 12
 	}
-
 	return model.ChatModelConfig{
-		Provider:            strings.TrimSpace(s.state.Config.Chat.Provider),
-		BaseURL:             strings.TrimSpace(s.state.Config.Chat.BaseURL),
-		Model:               strings.TrimSpace(s.state.Config.Chat.Model),
-		APIKey:              strings.TrimSpace(s.state.Config.Chat.APIKey),
-		Temperature:         s.state.Config.Chat.Temperature,
+		Provider:            strings.TrimSpace(config.Provider),
+		BaseURL:             strings.TrimSpace(config.BaseURL),
+		Model:               strings.TrimSpace(config.Model),
+		APIKey:              strings.TrimSpace(config.APIKey),
+		Temperature:         config.Temperature,
 		ContextMessageLimit: contextMessageLimit,
 	}
 }
@@ -5180,26 +5192,37 @@ func (s *AppService) resolveEmbeddingConfig(req model.ChatCompletionRequest) mod
 	if req.ModelConfigSnapshot != nil {
 		return req.ModelConfigSnapshot.Embedding
 	}
-	cfg := req.Embedding
+	return mergeEmbeddingConfig(req.Embedding, s.currentEmbeddingConfig())
+}
+
+func mergeEmbeddingConfig(cfg, stored model.EmbeddingModelConfig) model.EmbeddingModelConfig {
 	cfg.Provider = strings.TrimSpace(cfg.Provider)
 	cfg.BaseURL = strings.TrimSpace(cfg.BaseURL)
 	cfg.Model = strings.TrimSpace(cfg.Model)
 	cfg.APIKey = strings.TrimSpace(cfg.APIKey)
 	if cfg.Provider != "" && cfg.BaseURL != "" && cfg.Model != "" {
-		if cfg.APIKey == "" {
-			stored := s.currentEmbeddingConfig()
-			if sameModelEndpoint(cfg.Provider, cfg.BaseURL, stored.Provider, stored.BaseURL) {
-				cfg.APIKey = stored.APIKey
-			}
+		if cfg.APIKey == "" && sameModelEndpoint(cfg.Provider, cfg.BaseURL, stored.Provider, stored.BaseURL) {
+			cfg.APIKey = stored.APIKey
 		}
 		return cfg
 	}
-	return s.currentEmbeddingConfig()
+	return stored
 }
 
-func (s *AppService) withRetrievalModelSnapshot(req model.ChatCompletionRequest) model.ChatCompletionRequest {
+func (s *AppService) withRetrievalConfigSnapshot(req model.ChatCompletionRequest) model.ChatCompletionRequest {
+	if req.ModelConfigSnapshot != nil && req.RetrievalConfigSnapshot != nil {
+		return req
+	}
+	config := s.storedConfigSnapshot()
 	if req.ModelConfigSnapshot == nil {
-		req.ModelConfigSnapshot = &model.ModelConfigSnapshot{Chat: s.resolveChatConfig(req), Embedding: s.resolveEmbeddingConfig(req)}
+		req.ModelConfigSnapshot = &model.ModelConfigSnapshot{
+			Chat:      mergeChatConfig(req.Config, chatModelConfig(config.Chat)),
+			Embedding: mergeEmbeddingConfig(req.Embedding, embeddingModelConfig(config.Embedding)),
+		}
+	}
+	if req.RetrievalConfigSnapshot == nil {
+		retrieval := effectiveRetrievalConfig(req, normalizeRetrievalConfig(config.Retrieval, s.serverConfig))
+		req.RetrievalConfigSnapshot = &retrieval
 	}
 	return req
 }
@@ -5208,24 +5231,24 @@ func (s *AppService) resolveChatConfig(req model.ChatCompletionRequest) model.Ch
 	if req.ModelConfigSnapshot != nil {
 		return req.ModelConfigSnapshot.Chat
 	}
-	cfg := req.Config
+	return mergeChatConfig(req.Config, s.currentChatConfig())
+}
+
+func mergeChatConfig(cfg, stored model.ChatModelConfig) model.ChatModelConfig {
 	cfg.Provider = strings.TrimSpace(cfg.Provider)
 	cfg.BaseURL = strings.TrimSpace(cfg.BaseURL)
 	cfg.Model = strings.TrimSpace(cfg.Model)
 	cfg.APIKey = strings.TrimSpace(cfg.APIKey)
 	if cfg.Provider != "" && cfg.BaseURL != "" && cfg.Model != "" {
-		if cfg.APIKey == "" {
-			stored := s.currentChatConfig()
-			if sameModelEndpoint(cfg.Provider, cfg.BaseURL, stored.Provider, stored.BaseURL) {
-				cfg.APIKey = stored.APIKey
-			}
+		if cfg.APIKey == "" && sameModelEndpoint(cfg.Provider, cfg.BaseURL, stored.Provider, stored.BaseURL) {
+			cfg.APIKey = stored.APIKey
 		}
 		if cfg.ContextMessageLimit <= 0 {
-			cfg.ContextMessageLimit = s.currentChatConfig().ContextMessageLimit
+			cfg.ContextMessageLimit = stored.ContextMessageLimit
 		}
 		return cfg
 	}
-	return s.currentChatConfig()
+	return stored
 }
 
 func sameModelEndpoint(provider, baseURL, storedProvider, storedBaseURL string) bool {
@@ -5866,7 +5889,7 @@ func (s *AppService) retrieveRelevantChunksWithContext(ctx context.Context, req 
 	if len(knowledgeBaseIDs) == 0 {
 		return nil, nil
 	}
-	req = s.withRetrievalModelSnapshot(req)
+	req = s.withRetrievalConfigSnapshot(req)
 	index, err := s.validatedRetrievalIndex(req, knowledgeBaseIDs)
 	if err != nil {
 		return nil, err
@@ -5877,7 +5900,7 @@ func (s *AppService) retrieveRelevantChunksWithContext(ctx context.Context, req 
 
 	query := latestUserMessage(req.Messages)
 	params := s.resolveRetrievalParams(req)
-	autoExpand := s.retrievalAutoExpandEnabled()
+	autoExpand := req.RetrievalConfigSnapshot.EnableLowConfidenceBoost
 	ctx = normalizeServiceContext(ctx)
 	useRewrite := s.queryRewriteEnabledForRequest(req)
 	embeddingConfig := req.ModelConfigSnapshot.Embedding
@@ -6024,7 +6047,7 @@ func (s *AppService) retrieveRelevantChunksWithContext(ctx context.Context, req 
 
 	if autoExpand && strings.TrimSpace(req.DocumentID) == "" && isLowConfidenceSelection(query, selected) {
 		expandedCandidateTopK := params.candidateTopK * 2
-		expandUseHybrid := useHybrid || s.shouldUseHybridFallback(selected)
+		expandUseHybrid := useHybrid || s.shouldUseHybridFallback(req, selected)
 		logRetrievalStageMetrics(req, query, "hybrid_fallback_decision", time.Now(), map[string]any{
 			"status":           "ok",
 			"base_search_mode": ternaryString(useHybrid, "hybrid", "dense"),
@@ -6073,6 +6096,7 @@ func (s *AppService) retrievalCacheScopeForIndex(req model.ChatCompletionRequest
 	embeddingCfg := s.resolveEmbeddingConfig(req)
 	knowledgeScope, _ := ResolveKnowledgeScope(req.KnowledgeScope, req.KnowledgeBaseID, req.DocumentID)
 	retrievalSignature := retrievalCacheSignature(
+		s.resolvedRetrievalSearchMode(req),
 		cfg.DefaultSearchMode,
 		fmt.Sprintf("%t", cfg.HybridSearchEnabled),
 		cfg.RerankStrategy,

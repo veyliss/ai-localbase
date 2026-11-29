@@ -515,6 +515,7 @@ type ChatCompletionRequest struct {
 	Config                  ChatModelConfig      `json:"config"`
 	Embedding               EmbeddingModelConfig `json:"embedding"`
 	ModelConfigSnapshot     *ModelConfigSnapshot `json:"-"`
+	RetrievalConfigSnapshot *RetrievalConfig     `json:"-"`
 	// EmbeddingIndexBaseURL is the original Ollama endpoint when the eval CLI
 	// connects to that same service from outside Docker.
 	EmbeddingIndexBaseURL string `json:"-"`

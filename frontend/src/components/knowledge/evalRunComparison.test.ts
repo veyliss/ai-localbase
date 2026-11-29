@@ -56,4 +56,12 @@ describe('评测运行可比性', () => {
     expect(getComparableEvalRuns([])).toEqual([])
     expect(getComparableEvalRuns([run({ comparisonFingerprint: undefined })])).toEqual([])
   })
+
+  it('排除检索故障，保留含正常未命中的可比运行', () => {
+    const latest = run({ runId: 'latest' })
+    const failed = run({ runId: 'failed', comparisonUnavailableReason: '评测存在检索运行错误，不能验证可比性。' })
+    const normalMiss = run({ runId: 'miss', metrics: { ...latest.metrics, errorCount: 1 } })
+    expect(getComparableEvalRuns([latest, failed, normalMiss])).toEqual([latest, normalMiss])
+    expect(getComparableEvalRuns([failed, latest, normalMiss])).toEqual([])
+  })
 })

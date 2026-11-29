@@ -6,12 +6,18 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"ai-localbase/internal/model"
 	"ai-localbase/internal/util"
+)
+
+const (
+	evalRunMissMessage        = "未命中"
+	evalRunRuntimeErrorReason = "评测存在检索运行错误，不能验证可比性。"
 )
 
 // ListEvalRuns returns persisted run summaries without exposing the full case
@@ -95,6 +101,7 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 	results := make([]model.EvalRunCaseResult, 0, len(dataset.Items))
 	skippedDisabled := 0
 	runSearchMode := ""
+	hasRuntimeError := false
 	for _, item := range dataset.Items {
 		if err := ctx.Err(); err != nil {
 			return model.RunEvalDatasetResponse{}, err
@@ -104,6 +111,7 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 			continue
 		}
 		if strings.TrimSpace(item.Question) == "" {
+			hasRuntimeError = true
 			results = append(results, model.EvalRunCaseResult{
 				CaseID:         item.ID,
 				Question:       item.Question,
@@ -151,6 +159,7 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 		caseResult.IrrelevantEvidenceRate = evidenceMetrics.irrelevantRate
 		caseResult.CitationLocationMissingRate = evidenceMetrics.locationMissingRate
 		if err != nil {
+			hasRuntimeError = true
 			caseResult.Error = err.Error()
 			results = append(results, caseResult)
 			continue
@@ -168,7 +177,7 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 		if hit && rank > 0 {
 			caseResult.ReciprocalRank = 1 / float64(rank)
 		} else {
-			caseResult.Error = "未命中"
+			caseResult.Error = evalRunMissMessage
 		}
 		results = append(results, caseResult)
 	}
@@ -177,9 +186,14 @@ func (s *AppService) RunEvalDatasetWithContext(ctx context.Context, datasetID st
 		return model.RunEvalDatasetResponse{}, fmt.Errorf("no enabled eval cases to run")
 	}
 
-	if comparisonFingerprint != "" && comparisonFingerprint != s.evalRunComparisonFingerprint(dataset, req.IncludeDisabled) {
-		comparisonFingerprint = ""
-		comparisonUnavailableReason = "评测前后索引或模型配置发生变化，不能验证可比性。"
+	if comparisonFingerprint != "" {
+		if comparisonFingerprint != s.evalRunComparisonFingerprint(dataset, req.IncludeDisabled) {
+			comparisonFingerprint = ""
+			comparisonUnavailableReason = "评测前后索引或模型配置发生变化，不能验证可比性。"
+		} else if hasRuntimeError {
+			comparisonFingerprint = ""
+			comparisonUnavailableReason = evalRunRuntimeErrorReason
+		}
 	}
 
 	response := model.RunEvalDatasetResponse{
@@ -233,6 +247,7 @@ func (s *AppService) evalRunComparisonFingerprint(dataset model.EvalDataset, inc
 func (s *AppService) evalRunComparisonSnapshot(dataset model.EvalDataset, includeDisabled bool) evalRunSnapshot {
 	items := make([]model.EvalGroundTruthCase, 0, len(dataset.Items))
 	scopes := make(map[string]bool)
+	scopeValid := true
 	for _, item := range dataset.Items {
 		if item.Disabled && !includeDisabled {
 			continue
@@ -251,7 +266,8 @@ func (s *AppService) evalRunComparisonSnapshot(dataset model.EvalDataset, includ
 			DocumentID:      dataset.DocumentID,
 		})
 		if err != nil {
-			return evalRunSnapshot{}
+			scopeValid = false
+			break
 		}
 		for _, id := range ids {
 			scopes[id] = true
@@ -304,6 +320,9 @@ func (s *AppService) evalRunComparisonSnapshot(dataset model.EvalDataset, includ
 			Model: strings.TrimSpace(embedding.Model), APIKey: strings.TrimSpace(embedding.APIKey),
 		},
 	}
+	if !scopeValid {
+		return snapshot
+	}
 	sort.Slice(corpus, func(i, j int) bool {
 		if corpus[i].KnowledgeBaseID != corpus[j].KnowledgeBaseID {
 			return corpus[i].KnowledgeBaseID < corpus[j].KnowledgeBaseID
@@ -348,6 +367,15 @@ func (s *AppService) evalRunComparisonSnapshot(dataset model.EvalDataset, includ
 }
 
 func evalRunSummary(run model.RunEvalDatasetResponse) model.EvalRunSummary {
+	// A saved run may predate runtime-error validation. Its individual cases
+	// distinguish a normal miss from an incomplete run.
+	if run.ComparisonFingerprint != "" && slices.ContainsFunc(run.Cases, func(item model.EvalRunCaseResult) bool {
+		message := strings.TrimSpace(item.Error)
+		return message != "" && message != evalRunMissMessage
+	}) {
+		run.ComparisonFingerprint = ""
+		run.ComparisonUnavailableReason = evalRunRuntimeErrorReason
+	}
 	return model.EvalRunSummary{
 		RunID:                       run.RunID,
 		DatasetID:                   run.DatasetID,

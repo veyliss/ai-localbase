@@ -5391,14 +5391,6 @@ body,
     inset: 0 0 64px;
   }
 
-  .app-navigation.workspace-settings {
-    display: none;
-  }
-
-  .settings-workspace.app-workspace {
-    inset: 0;
-  }
-
   .workspace-page-header,
   .knowledge-workspace-page .kb-header {
     min-height: 72px;
@@ -6307,7 +6299,6 @@ body,
 
 @media (max-width: 768px) {
   .settings-workspace.app-workspace {
-    inset: 0;
     border: 0;
     border-radius: 0;
     box-shadow: none;

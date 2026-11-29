@@ -10,11 +10,13 @@ import {
 import AppIcon from '../../common/AppIcon'
 import ConfirmDialog from '../../common/ConfirmDialog'
 
+export type APIKeyCreationState = 'idle' | 'creating' | 'awaiting-save'
+
 interface MCPSettingsProps {
   config: MCPConfig
   onCopyMcpToken: () => Promise<void>
   onResetMcpToken: () => Promise<void>
-  onPendingTokenChange: (pending: boolean) => void
+  onKeyCreationChange: (state: APIKeyCreationState) => void
 }
 
 interface ScopeOption {
@@ -112,7 +114,7 @@ const MCPSettings: React.FC<MCPSettingsProps> = ({
   config,
   onCopyMcpToken,
   onResetMcpToken,
-  onPendingTokenChange,
+  onKeyCreationChange,
 }) => {
   const [apiKeys, setApiKeys] = useState<AuthAPIKeyInfo[]>([])
   const [keyName, setKeyName] = useState('')
@@ -240,11 +242,7 @@ const MCPSettings: React.FC<MCPSettingsProps> = ({
   }, [loadAPIKeys])
 
   useEffect(() => {
-    onPendingTokenChange(Boolean(createdToken))
-  }, [createdToken, onPendingTokenChange])
-
-  useEffect(() => {
-    if (!createdToken) return undefined
+    if (!createdToken && busyAction !== 'create-key') return undefined
 
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault()
@@ -252,7 +250,7 @@ const MCPSettings: React.FC<MCPSettingsProps> = ({
     }
     window.addEventListener('beforeunload', handleBeforeUnload)
     return () => window.removeEventListener('beforeunload', handleBeforeUnload)
-  }, [createdToken])
+  }, [busyAction, createdToken])
 
   const handleCreateAPIKey = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -272,13 +270,16 @@ const MCPSettings: React.FC<MCPSettingsProps> = ({
     }
 
     setBusyAction('create-key')
+    onKeyCreationChange('creating')
     try {
       const created = await createAuthAPIKey({ name: keyName.trim(), scopes: selectedScopes })
       setCreatedToken(created.token)
+      onKeyCreationChange('awaiting-save')
       setKeyName('')
       setAccessFeedback('API Key 已创建，请立即复制并确认保存')
       await loadAPIKeys()
     } catch (error) {
+      onKeyCreationChange('idle')
       setAccessError(error instanceof Error ? error.message : '创建 API Key 失败')
     } finally {
       setBusyAction('')
@@ -298,6 +299,7 @@ const MCPSettings: React.FC<MCPSettingsProps> = ({
 
   const handleConfirmCreatedTokenSaved = () => {
     setCreatedToken('')
+    onKeyCreationChange('idle')
     setShowKeyCreator(false)
     setAccessFeedback('API Key 已确认保存')
     setAccessError('')

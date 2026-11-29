@@ -13,7 +13,7 @@ import CitationSourcePreview from './components/chat/CitationSourcePreview'
 import Sidebar from './components/Sidebar'
 import Login from './components/Login'
 import KnowledgePanelWrapper from './components/knowledge/KnowledgePanelWrapper'
-import SettingsPanel from './components/settings/SettingsPanel'
+import SettingsPanel, { type SettingsPanelHandle } from './components/settings/SettingsPanel'
 import { ToastProvider, useToast } from './components/common/Toast'
 import LoadingBar from './components/common/LoadingBar'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
@@ -425,6 +425,7 @@ function AppContent() {
   const chatAbortControllerRef = useRef<AbortController | null>(null)
   const activeChatRequestRef = useRef<{ requestId: string; conversationId: string } | null>(null)
   const pendingConversationSelection = useRef<{ conversationId: string } | null>(null)
+  const settingsPanelRef = useRef<SettingsPanelHandle>(null)
   const [knowledgeBrowseSelection, setKnowledgeBrowseSelection] = useState<{
     knowledgeBaseId: string
     documentId: string | null
@@ -2031,6 +2032,10 @@ function AppContent() {
 
   const handleChangeWorkspace = (workspace: WorkspaceView) => {
     if (workspace === activeWorkspace) return
+    if (activeWorkspace === 'settings' && workspace !== 'settings') {
+      settingsPanelRef.current?.requestLeave(workspace)
+      return
+    }
     closeMobileSidebar()
     setActiveWorkspace(workspace)
   }
@@ -2167,8 +2172,9 @@ function AppContent() {
 
         {activeWorkspace === 'settings' && (
           <SettingsPanel
+            ref={settingsPanelRef}
             config={config}
-            onClose={() => handleChangeWorkspace('chat')}
+            onNavigate={setActiveWorkspace}
             chatModeSettings={chatModeSettings}
             onSave={handleSaveSettings}
             onCopyMcpToken={handleCopyMcpToken}

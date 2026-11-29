@@ -1,18 +1,28 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import type { AppConfig, ChatConfig, ChatModeSettings, EmbeddingConfig, RetrievalConfig } from '../../App'
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useState } from 'react'
+import type { AppConfig, ChatConfig, ChatModeSettings, EmbeddingConfig, RetrievalConfig, WorkspaceView } from '../../App'
 import AppIcon, { type AppIconName } from '../common/AppIcon'
 import ConfirmDialog from '../common/ConfirmDialog'
 import GeneralSettings from './tabs/GeneralSettings'
 import AISettings from './tabs/AISettings'
 import RetrievalSettings from './tabs/RetrievalSettings'
-import MCPSettings from './tabs/MCPSettings'
+import MCPSettings, { type APIKeyCreationState } from './tabs/MCPSettings'
 import SystemSettings from './tabs/SystemSettings'
 
 type SettingsTab = 'overview' | 'models' | 'retrieval' | 'access' | 'account'
+type SettingsExit = Exclude<WorkspaceView, 'settings'>
+type CredentialDestination = { workspace: SettingsExit } | { tab: SettingsTab }
+
+type PendingNavigation =
+  | { kind: 'after-save' | 'discard'; workspace: SettingsExit }
+  | { kind: 'after-key-creation' | 'credential'; destination: CredentialDestination }
+
+export interface SettingsPanelHandle {
+  requestLeave: (workspace: SettingsExit) => void
+}
 
 interface SettingsPanelProps {
   config: AppConfig
-  onClose: () => void
+  onNavigate: (workspace: SettingsExit) => void
   chatModeSettings: ChatModeSettings
   onSave: (config: AppConfig, thinkModel: string) => Promise<AppConfig>
   onCopyMcpToken: () => Promise<void>
@@ -94,15 +104,15 @@ const validateConfig = (config: AppConfig) => {
   return null
 }
 
-const SettingsPanel: React.FC<SettingsPanelProps> = ({
+const SettingsPanel = forwardRef<SettingsPanelHandle, SettingsPanelProps>(function SettingsPanel({
   config,
-  onClose,
+  onNavigate,
   chatModeSettings,
   onSave,
   onCopyMcpToken,
   onResetMcpToken,
   onLogout,
-}) => {
+}, ref) {
   const [activeTab, setActiveTab] = useState<SettingsTab>('overview')
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
   const [baselineConfig, setBaselineConfig] = useState(config)
@@ -111,9 +121,8 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [draftThinkModel, setDraftThinkModel] = useState(chatModeSettings.thinkModel)
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
-  const [showDiscardDialog, setShowDiscardDialog] = useState(false)
-  const [hasPendingAccessToken, setHasPendingAccessToken] = useState(false)
-  const [pendingCredentialDestination, setPendingCredentialDestination] = useState<SettingsTab | 'close' | null>(null)
+  const [keyCreationState, setKeyCreationState] = useState<APIKeyCreationState>('idle')
+  const [pendingNavigation, setPendingNavigation] = useState<PendingNavigation | null>(null)
 
   const isDirty = useMemo(
     () => getConfigFingerprint(draftConfig, draftThinkModel) !==
@@ -210,9 +219,9 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
       const normalizedThinkModel = draftThinkModel.trim()
       const savedConfig = await onSave(draftConfig, normalizedThinkModel)
       setBaselineConfig(savedConfig)
-      setDraftConfig(savedConfig)
+      setDraftConfig((current) => current === draftConfig ? savedConfig : current)
       setBaselineThinkModel(normalizedThinkModel)
-      setDraftThinkModel(normalizedThinkModel)
+      setDraftThinkModel((current) => current === draftThinkModel ? normalizedThinkModel : current)
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : '设置保存失败，请稍后重试')
     } finally {
@@ -220,17 +229,60 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     }
   }, [draftConfig, draftThinkModel, onSave])
 
-  const handleClose = useCallback(() => {
-    if (hasPendingAccessToken) {
-      setPendingCredentialDestination('close')
+  const resolveLeave = useCallback((workspace: SettingsExit, keyState: APIKeyCreationState) => {
+    if (keyState !== 'idle') {
+      setPendingNavigation({
+        kind: keyState === 'creating' ? 'after-key-creation' : 'credential',
+        destination: { workspace },
+      })
       return
     }
     if (isDirty) {
-      setShowDiscardDialog(true)
+      setPendingNavigation({ kind: 'discard', workspace })
       return
     }
-    onClose()
-  }, [hasPendingAccessToken, isDirty, onClose])
+    setPendingNavigation(null)
+    onNavigate(workspace)
+  }, [isDirty, onNavigate])
+
+  const requestLeave = useCallback((workspace: SettingsExit) => {
+    if (pendingNavigation) return
+
+    if (isSaving) {
+      setPendingNavigation({ kind: 'after-save', workspace })
+      return
+    }
+    resolveLeave(workspace, keyCreationState)
+  }, [isSaving, keyCreationState, pendingNavigation, resolveLeave])
+
+  useImperativeHandle(ref, () => ({ requestLeave }), [requestLeave])
+
+  useEffect(() => {
+    if (pendingNavigation?.kind !== 'after-save' || isSaving) return
+
+    if (saveError) {
+      setPendingNavigation(null)
+      return
+    }
+    resolveLeave(pendingNavigation.workspace, keyCreationState)
+  }, [isSaving, keyCreationState, pendingNavigation, resolveLeave, saveError])
+
+  useEffect(() => {
+    if (pendingNavigation?.kind !== 'after-key-creation' || keyCreationState === 'creating') return
+
+    setPendingNavigation(keyCreationState === 'awaiting-save'
+      ? { kind: 'credential', destination: pendingNavigation.destination }
+      : null)
+  }, [keyCreationState, pendingNavigation])
+
+  const cancelNavigation = useCallback(() => setPendingNavigation(null), [])
+
+  const handleDiscardNavigationConfirm = useCallback(() => {
+    if (pendingNavigation?.kind !== 'discard') return
+
+    setPendingNavigation(null)
+    onNavigate(pendingNavigation.workspace)
+  }, [onNavigate, pendingNavigation])
 
   const activeTabIndex = useMemo(
     () => navItems.findIndex((item) => item.id === activeTab),
@@ -243,33 +295,34 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
   )
 
   const handleTabChange = useCallback((nextTab: SettingsTab) => {
-    if (activeTab === 'access' && hasPendingAccessToken && nextTab !== 'access') {
-      setPendingCredentialDestination(nextTab)
+    if (activeTab === 'access' && keyCreationState !== 'idle' && nextTab !== 'access') {
+      if (!pendingNavigation) {
+        setPendingNavigation({
+          kind: keyCreationState === 'creating' ? 'after-key-creation' : 'credential',
+          destination: { tab: nextTab },
+        })
+      }
       return
     }
     setActiveTab((currentTab) => (currentTab === nextTab ? currentTab : nextTab))
     setMobileDetailOpen(true)
-  }, [activeTab, hasPendingAccessToken])
+  }, [activeTab, keyCreationState, pendingNavigation])
 
   const handleCredentialNavigationConfirm = useCallback(() => {
-    const destination = pendingCredentialDestination
-    setPendingCredentialDestination(null)
-    setHasPendingAccessToken(false)
+    if (pendingNavigation?.kind !== 'credential') return
 
-    if (destination === 'close') {
-      if (isDirty) {
-        setShowDiscardDialog(true)
-      } else {
-        onClose()
-      }
+    const { destination } = pendingNavigation
+
+    if ('workspace' in destination) {
+      resolveLeave(destination.workspace, 'idle')
       return
     }
 
-    if (destination) {
-      setActiveTab(destination)
-      setMobileDetailOpen(true)
-    }
-  }, [isDirty, onClose, pendingCredentialDestination])
+    setKeyCreationState('idle')
+    setPendingNavigation(null)
+    setActiveTab(destination.tab)
+    setMobileDetailOpen(true)
+  }, [pendingNavigation, resolveLeave])
 
   const focusTab = useCallback((nextIndex: number) => {
     const nextItem = navItems[(nextIndex + navItems.length) % navItems.length]
@@ -331,7 +384,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <MCPSettings
             config={draftConfig.mcp}
             onCopyMcpToken={onCopyMcpToken}
-            onPendingTokenChange={setHasPendingAccessToken}
+            onKeyCreationChange={setKeyCreationState}
             onResetMcpToken={onResetMcpToken}
           />
         )
@@ -353,10 +406,9 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     onCopyMcpToken,
     onLogout,
     onResetMcpToken,
-    setHasPendingAccessToken,
   ])
 
-  return (
+  const workspaceContent = (
     <section
       className={`settings-workspace app-workspace ${mobileDetailOpen ? 'mobile-detail-open' : ''}`}
       aria-labelledby="settings-workspace-title"
@@ -370,7 +422,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
             <button
               aria-label="返回聊天"
-              onClick={handleClose}
+              onClick={() => requestLeave('chat')}
               title="返回聊天"
               type="button"
             >
@@ -417,6 +469,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <button
               aria-label="返回设置分类"
               className="settings-mobile-back"
+              disabled={keyCreationState !== 'idle'}
               onClick={() => setMobileDetailOpen(false)}
               title="返回设置分类"
               type="button"
@@ -478,7 +531,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </button>
               <button
                 className="settings-action-btn settings-action-btn-primary"
-                disabled={!isDirty || isSaving}
+                disabled={!isDirty || isSaving || pendingNavigation !== null}
                 onClick={() => void handleSave()}
                 type="button"
               >
@@ -488,17 +541,19 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </footer>
         </main>
       </div>
+    </section>
+  )
 
+  return (
+    <>
+      {workspaceContent}
       <ConfirmDialog
         cancelText="继续编辑"
-        confirmText="放弃并返回"
-        message="当前设置尚未保存，返回后这些更改会丢失。"
-        onCancel={() => setShowDiscardDialog(false)}
-        onConfirm={() => {
-          setShowDiscardDialog(false)
-          onClose()
-        }}
-        open={showDiscardDialog}
+        confirmText="放弃并离开"
+        message="当前设置尚未保存。离开会丢弃这些更改。"
+        onCancel={cancelNavigation}
+        onConfirm={handleDiscardNavigationConfirm}
+        open={pendingNavigation?.kind === 'discard'}
         title="放弃未保存的更改？"
       />
 
@@ -506,13 +561,13 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
         cancelText="留在当前页"
         confirmText="已保存并继续"
         message="新创建的 API Key 只显示一次。请确认已经复制并安全保存，再离开接入与密钥页面。"
-        onCancel={() => setPendingCredentialDestination(null)}
+        onCancel={cancelNavigation}
         onConfirm={handleCredentialNavigationConfirm}
-        open={pendingCredentialDestination !== null}
+        open={pendingNavigation?.kind === 'credential'}
         title="确认已经保存 API Key？"
       />
-    </section>
+    </>
   )
-}
+})
 
 export default SettingsPanel

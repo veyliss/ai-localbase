@@ -11,6 +11,23 @@ import (
 	"ai-localbase/internal/model"
 )
 
+func TestAppStateStoreRemovesTempAfterRenameFailure(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "state.json")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state := persistentAppState{Config: model.AppConfig{Chat: model.ChatConfig{APIKey: "synthetic-test-key"}}}
+	err := NewAppStateStore(target).Save(state)
+	if err == nil || !strings.Contains(err.Error(), "replace app state file") {
+		t.Fatalf("expected a rename failure, got %v", err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "state.json" || !entries[0].IsDir() {
+		t.Fatal("failed save must preserve the destination and remove its temporary file")
+	}
+}
+
 func TestAppStateStoreSaveAndLoad(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "app-state.json")
 	store := NewAppStateStore(statePath)

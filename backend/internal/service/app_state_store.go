@@ -334,11 +334,20 @@ func (s *AppStateStore) Save(state persistentAppState) error {
 		return fmt.Errorf("encode app state: %w", err)
 	}
 
-	tempFile := s.path + ".tmp"
-	if err := os.WriteFile(tempFile, content, 0o600); err != nil {
+	tempFile, err := os.CreateTemp(filepath.Dir(s.path), ".app-state-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create app state temp file: %w", err)
+	}
+	tempPath := tempFile.Name()
+	defer os.Remove(tempPath)
+	if _, err := tempFile.Write(content); err != nil {
+		_ = tempFile.Close()
 		return fmt.Errorf("write app state temp file: %w", err)
 	}
-	if err := os.Rename(tempFile, s.path); err != nil {
+	if err := tempFile.Close(); err != nil {
+		return fmt.Errorf("close app state temp file: %w", err)
+	}
+	if err := os.Rename(tempPath, s.path); err != nil {
 		return fmt.Errorf("replace app state file: %w", err)
 	}
 	return nil

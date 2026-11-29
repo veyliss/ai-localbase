@@ -321,9 +321,9 @@ func TestIndexOperationCommitRollbackClearsMarkerAfterStateSaveFailure(t *testin
 	if err != nil {
 		t.Fatalf("begin index operation: %v", err)
 	}
-	if err := os.Mkdir(statePath+".tmp", 0o700); err != nil {
-		t.Fatalf("block state temp path: %v", err)
-	}
+	// The prior save created a regular file here, so a write underneath it
+	// fails regardless of the store's temporary filename.
+	store.path = filepath.Join(statePath, "unwritable.json")
 
 	_, err = service.commitIndexOperation(context.Background(), op, model.Document{
 		ID:              previous.ID,
@@ -373,9 +373,9 @@ func TestIndexOperationFailureRollbackClearsMarkerAfterStateSaveFailure(t *testi
 	if err != nil {
 		t.Fatalf("begin index operation: %v", err)
 	}
-	if err := os.Mkdir(statePath+".tmp", 0o700); err != nil {
-		t.Fatalf("block state temp path: %v", err)
-	}
+	// The prior save created a regular file here, so a write underneath it
+	// fails regardless of the store's temporary filename.
+	store.path = filepath.Join(statePath, "unwritable.json")
 
 	err = service.failIndexOperation(context.Background(), op, "reindex", time.Now().Add(-time.Second), errors.New("source is unavailable"))
 	if err == nil {

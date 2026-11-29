@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,6 +33,7 @@ func TestRunEvalCleansMappedState(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
+			scratch := t.TempDir()
 			output := filepath.Join(root, "reports")
 			var replacedReportDir atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -43,6 +45,13 @@ func TestRunEvalCleansMappedState(t *testing.T) {
 						return
 					}
 					if tc.scenario == "write" && replacedReportDir.CompareAndSwap(false, true) {
+						// A partially written sibling belongs to this run as well.
+						work, err := os.ReadDir(scratch)
+						if err != nil || len(work) != 1 || !work[0].IsDir() {
+							t.Error("expected a private mapped state directory")
+						} else if err := os.WriteFile(filepath.Join(scratch, work[0].Name(), "state.json.tmp"), []byte(syntheticSecret), 0o600); err != nil {
+							t.Error(err)
+						}
 						if err := os.Remove(output); err != nil {
 							t.Error(err)
 						} else if err := os.WriteFile(output, []byte("synthetic write failure"), 0o600); err != nil {
@@ -88,9 +97,14 @@ func TestRunEvalCleansMappedState(t *testing.T) {
 			t.Setenv("STAGING_DIR", filepath.Join(root, "staging"))
 			t.Setenv("QDRANT_URL", server.URL)
 			t.Setenv("QDRANT_VECTOR_SIZE", "1")
-			t.Setenv("TMPDIR", root)
-			t.Setenv("TEMP", root)
+			t.Setenv("TMPDIR", scratch)
+			t.Setenv("TMP", scratch)
+			t.Setenv("TEMP", scratch)
 
+			var diagnostics bytes.Buffer
+			previousLog := log.Writer()
+			log.SetOutput(&diagnostics)
+			defer log.SetOutput(previousLog)
 			code := runEval(t.Context(), []string{
 				"-dataset", datasetPath, "-output", output, "-mock=false", "-eval-kb-id", "kb-1",
 				"-eval-path-map", "/synthetic=" + root, "-real-llm=" + strconv.FormatBool(tc.scenario == "generation"),
@@ -101,7 +115,10 @@ func TestRunEvalCleansMappedState(t *testing.T) {
 			if tc.scenario == "write" && !replacedReportDir.Load() {
 				t.Fatal("write failure was never triggered")
 			}
-			copies, err := filepath.Glob(filepath.Join(root, "ai-localbase-eval-state-*.json"))
+			if strings.Contains(diagnostics.String(), syntheticSecret) {
+				t.Fatal("log disclosed the synthetic credential")
+			}
+			copies, err := os.ReadDir(scratch)
 			if err != nil || len(copies) != 0 {
 				t.Fatal("the evaluator left a temporary copy of app-state")
 			}

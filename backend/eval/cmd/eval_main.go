@@ -344,16 +344,20 @@ func newRealEvalRuntime(ctx context.Context, ds *offline.Dataset, realLLM bool, 
 		}
 	}()
 	if len(overrides.evalPathMaps) > 0 {
-		mappedStateFile, err := writeMappedEvalStateFile(serverConfig.StateFile, overrides.evalPathMaps)
+		tempDir, err := os.MkdirTemp("", "ai-localbase-eval-state-*")
 		if err != nil {
+			return nil, fmt.Errorf("create mapped eval state directory: %w", err)
+		}
+		cleanup = func() {
+			if err := os.RemoveAll(tempDir); err != nil {
+				log.Printf("[eval] 清理临时 app-state 目录失败: %v", err)
+			}
+		}
+		mappedStateFile := filepath.Join(tempDir, "state.json")
+		if err := writeMappedEvalStateFile(serverConfig.StateFile, mappedStateFile, overrides.evalPathMaps); err != nil {
 			return nil, err
 		}
 		serverConfig.StateFile = mappedStateFile
-		cleanup = func() {
-			if err := os.Remove(mappedStateFile); err != nil && !os.IsNotExist(err) {
-				log.Printf("[eval] 清理临时 app-state 失败 (%s): %v", mappedStateFile, err)
-			}
-		}
 	}
 
 	stateStore := service.NewAppStateStore(serverConfig.StateFile)
@@ -608,35 +612,24 @@ func formatEvalPathMaps(rules []evalPathMapRule) string {
 	return strings.Join(parts, ",")
 }
 
-func writeMappedEvalStateFile(stateFile string, rules []evalPathMapRule) (string, error) {
+func writeMappedEvalStateFile(stateFile, destination string, rules []evalPathMapRule) error {
 	content, err := os.ReadFile(stateFile)
 	if err != nil {
-		return "", fmt.Errorf("read app state for eval path mapping: %w", err)
+		return fmt.Errorf("read app state for eval path mapping: %w", err)
 	}
 	var raw map[string]any
 	if err := json.Unmarshal(content, &raw); err != nil {
-		return "", fmt.Errorf("decode app state for eval path mapping: %w", err)
+		return fmt.Errorf("decode app state for eval path mapping: %w", err)
 	}
 	applyEvalPathMaps(raw, rules)
 	mapped, err := json.MarshalIndent(raw, "", "  ")
 	if err != nil {
-		return "", fmt.Errorf("encode mapped app state: %w", err)
+		return fmt.Errorf("encode mapped app state: %w", err)
 	}
-	tempFile, err := os.CreateTemp("", "ai-localbase-eval-state-*.json")
-	if err != nil {
-		return "", fmt.Errorf("create mapped eval state: %w", err)
+	if err := os.WriteFile(destination, mapped, 0o600); err != nil {
+		return fmt.Errorf("write mapped eval state: %w", err)
 	}
-	tempFileName := tempFile.Name()
-	if _, err := tempFile.Write(mapped); err != nil {
-		_ = tempFile.Close()
-		_ = os.Remove(tempFileName)
-		return "", fmt.Errorf("write mapped eval state: %w", err)
-	}
-	if err := tempFile.Close(); err != nil {
-		_ = os.Remove(tempFileName)
-		return "", fmt.Errorf("close mapped eval state: %w", err)
-	}
-	return tempFileName, nil
+	return nil
 }
 
 func applyEvalPathMaps(raw map[string]any, rules []evalPathMapRule) {

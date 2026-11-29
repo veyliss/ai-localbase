@@ -179,7 +179,7 @@ func TestRetrievalIndexSnapshotRejectsReplacementDuringRequest(t *testing.T) {
 			release()
 			select {
 			case first := <-resultCh:
-				if first.count != 0 || !errors.Is(first.err, errRetrievalIndexChanged) {
+				if first.count != 0 || !errors.Is(first.err, ErrRetrievalIndexChanged) {
 					t.Fatalf("expected a retryable index error and no stale results, got %+v", first)
 				}
 			case <-ctx.Done():

@@ -269,7 +269,7 @@ func (h *AppHandler) RegenerateMessage(c *gin.Context) {
 
 	preparedReq, sources, err := h.prepareChatRequestWithContext(c.Request.Context(), req)
 	if err != nil {
-		writeChatPreparationError(c, err)
+		writePreparationError(c, err)
 		return
 	}
 	req.KnowledgeScope = preparedReq.KnowledgeScope
@@ -537,7 +537,7 @@ func (h *AppHandler) DebugRetrieve(c *gin.Context) {
 
 	response, err := h.appService.DebugRetrieveWithContext(c.Request.Context(), req)
 	if err != nil {
-		writeError(c, http.StatusBadRequest, err.Error())
+		writePreparationError(c, err)
 		return
 	}
 
@@ -647,7 +647,7 @@ func (h *AppHandler) ChatCompletions(c *gin.Context) {
 
 	preparedReq, sources, err := h.prepareChatRequestWithContext(c.Request.Context(), req)
 	if err != nil {
-		writeChatPreparationError(c, err)
+		writePreparationError(c, err)
 		return
 	}
 	req.KnowledgeScope = preparedReq.KnowledgeScope
@@ -707,7 +707,7 @@ func (h *AppHandler) ChatCompletionsStream(c *gin.Context) {
 
 	preparedReq, sources, err := h.prepareChatRequestWithContext(c.Request.Context(), req)
 	if err != nil {
-		writeChatPreparationError(c, err)
+		writePreparationError(c, err)
 		return
 	}
 	req.KnowledgeScope = preparedReq.KnowledgeScope
@@ -1196,18 +1196,26 @@ func firstAssistantChoice(response model.ChatCompletionResponse) *model.ChatMess
 }
 
 func writeError(c *gin.Context, statusCode int, message string) {
+	writeErrorWithCode(c, statusCode, errorCodeFromStatus(statusCode), message)
+}
+
+func writeErrorWithCode(c *gin.Context, statusCode int, code, message string) {
 	requestID := strings.TrimSpace(c.GetString("requestId"))
 
 	c.JSON(statusCode, model.APIError{
 		Error: model.ErrorDetail{
-			Code:      errorCodeFromStatus(statusCode),
+			Code:      code,
 			Message:   strings.TrimSpace(message),
 			RequestID: requestID,
 		},
 	})
 }
 
-func writeChatPreparationError(c *gin.Context, err error) {
+func writePreparationError(c *gin.Context, err error) {
+	if errors.Is(err, service.ErrRetrievalIndexChanged) {
+		writeErrorWithCode(c, http.StatusServiceUnavailable, "retrieval_index_changed", err.Error())
+		return
+	}
 	if isConversationScopeConflict(err) {
 		writeError(c, http.StatusConflict, err.Error())
 		return

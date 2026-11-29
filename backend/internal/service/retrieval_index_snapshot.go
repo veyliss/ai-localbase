@@ -9,7 +9,8 @@ import (
 	"ai-localbase/internal/model"
 )
 
-var errRetrievalIndexChanged = errors.New("检索期间索引已变化，请重试")
+// ErrRetrievalIndexChanged allows clients to retry with the current index generation.
+var ErrRetrievalIndexChanged = errors.New("检索期间索引已变化，请重试")
 
 // retrievalIndexSnapshot ties the documents allowed in a query to the same
 // generations whose Embedding fingerprints were checked before embedding.
@@ -61,7 +62,7 @@ func (s *AppService) readRetrievalIndex(knowledgeBaseIDs []string, documentID st
 
 func (s *AppService) confirmRetrievalIndex(index retrievalIndexSnapshot) error {
 	if current := s.readRetrievalIndex(index.knowledgeBaseIDs, index.documentID); current.signature != index.signature {
-		return errRetrievalIndexChanged
+		return ErrRetrievalIndexChanged
 	}
 	return nil
 }

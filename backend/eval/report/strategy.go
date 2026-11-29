@@ -22,6 +22,8 @@ type StrategyPolicy struct {
 	MaxMRRDrop                  float64
 	MaxFaithfulnessDrop         float64
 	MaxDirectEvidenceDrop       float64
+	MaxEvidenceRecallDrop       float64
+	MaxCompleteEvidenceRateDrop float64
 	MaxHallucinationIncrease    float64
 	MaxUnsupportedClaimIncrease float64
 	MaxP95Ratio                 float64
@@ -118,6 +120,14 @@ func evaluateStrategyCandidate(name string, baseline, candidate *Report, policy 
 	}
 	if candidateMetrics.DirectEvidenceHitRate < baseMetrics.DirectEvidenceHitRate-policy.MaxDirectEvidenceDrop {
 		evaluation.Reasons = append(evaluation.Reasons, "直接证据命中率低于 baseline")
+	}
+	if baseMetrics.SpanAnnotatedCases > 0 && candidateMetrics.SpanAnnotatedCases > 0 {
+		if candidateMetrics.EvidenceRecall < baseMetrics.EvidenceRecall-policy.MaxEvidenceRecallDrop {
+			evaluation.Reasons = append(evaluation.Reasons, "证据覆盖率低于 baseline")
+		}
+		if candidateMetrics.CompleteEvidenceRate < baseMetrics.CompleteEvidenceRate-policy.MaxCompleteEvidenceRateDrop {
+			evaluation.Reasons = append(evaluation.Reasons, "完整证据率低于 baseline")
+		}
 	}
 	if candidateMetrics.HallucinationRate > baseMetrics.HallucinationRate+policy.MaxHallucinationIncrease {
 		evaluation.Reasons = append(evaluation.Reasons, "未支撑答案率高于 baseline")

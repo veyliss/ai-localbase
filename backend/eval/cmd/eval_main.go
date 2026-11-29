@@ -110,6 +110,10 @@ func runEval(ctx context.Context, args []string) int {
 			log.Printf("[eval] fixture manifest 与数据集不一致: %v", err)
 			return 1
 		}
+		if err := fillEvalFixtureChecksums(fixtureManifestPath, fixtureManifest); err != nil {
+			log.Printf("[eval] 无法计算 fixture 校验值: %v", err)
+			return 1
+		}
 		log.Printf("[eval] 已加载 fixture manifest: %s (version=%s)", fixtureManifestPath, fixtureManifest.Version)
 	} else {
 		log.Printf("[eval] 未启用 fixture manifest 校验")
@@ -124,6 +128,12 @@ func runEval(ctx context.Context, args []string) int {
 		}
 	}
 	log.Printf("[eval] 已加载 %d 个用例", len(ds.Cases))
+	// Real-mode preflight remaps fixtures to upload-specific document IDs.
+	inputFingerprint := report.EvaluationInputFingerprint(ds, fixtureManifest, *hitThreshold)
+	if inputFingerprint == "" {
+		log.Print("[eval] 无法确定评测输入指纹，请检查数据集与命中阈值")
+		return 1
+	}
 
 	if err := os.MkdirAll(*outputDir, 0o755); err != nil {
 		log.Printf("[eval] 创建输出目录失败 (%s): %v", *outputDir, err)
@@ -215,6 +225,7 @@ func runEval(ctx context.Context, args []string) int {
 
 	runID := buildRunID(defaultRunPrefix, *runPrefix, *runLabel, time.Now())
 	rpt := report.BuildReport(runID, *dataset, results, ds, *hitThreshold)
+	rpt.EvaluationInputFingerprint = inputFingerprint
 	rpt.GenerationMode = resolveGenerationMode(*mockMode, *realLLM)
 	rpt.PreflightWarnings = preflightWarnings
 
@@ -239,6 +250,24 @@ func runEval(ctx context.Context, args []string) int {
 		return 1
 	}
 	return 0
+}
+
+func fillEvalFixtureChecksums(manifestPath string, manifest *offline.FixtureManifest) error {
+	for index := range manifest.Documents {
+		document := &manifest.Documents[index]
+		if document.SHA256 != "" {
+			continue
+		}
+		path, err := manifest.ResolveDocumentPath(manifestPath, document.DocumentKey)
+		if err != nil {
+			return err
+		}
+		document.SHA256, err = offline.FileSHA256(path)
+		if err != nil {
+			return fmt.Errorf("fixture %q: %w", document.DocumentKey, err)
+		}
+	}
+	return nil
 }
 
 func evalFailureReason(rpt *report.Report) string {

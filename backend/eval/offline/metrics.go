@@ -147,7 +147,8 @@ func IsHit(result CaseResult, gt GroundTruthCase, threshold float64) (hit bool, 
 	return classification.Hit, classification.Rank
 }
 
-func normalizeHitThreshold(threshold float64) float64 {
+// NormalizeHitThreshold returns the effective text evidence matching threshold.
+func NormalizeHitThreshold(threshold float64) float64 {
 	if threshold <= 0 {
 		return 0.5
 	}
@@ -259,7 +260,7 @@ func retrievedChunkMatchesDocument(chunk RetrievedChunkInfo, source SourceDocume
 // ClassifyHit 拆分文档、Chunk、答案片段和直接证据四类命中，便于识别引用不支撑答案的情况。
 // 用例带有金标证据区间时，主命中与直接证据改为按字符区间判定。
 func ClassifyHit(result CaseResult, gt GroundTruthCase, threshold float64) HitClassification {
-	threshold = normalizeHitThreshold(threshold)
+	threshold = NormalizeHitThreshold(threshold)
 	classification := HitClassification{Rank: -1, SpanRank: -1}
 	exactChunk := hasExactChunkSource(gt)
 	spans := evaluateEvidenceSpans(result.RetrievedChunks, gt.EvidenceSpans)

@@ -10,18 +10,18 @@ import (
 func TestRecommendStrategyRejectsQualityRegression(t *testing.T) {
 	baseline := &Report{
 		RunID:          "baseline",
-		GenerationMode: GenerationModeLLM,
+		GenerationMode: GenerationModeLLM, EvaluationInputFingerprint: "eval-input-v1:synthetic",
 		Metrics: Metrics{
 			TotalCases: 10, HitRate: 0.8, MRR: 0.7, FaithfulnessScore: 0.9,
 			DirectEvidenceHitRate: 0.8, RetrievalLatencyP95Ms: 100,
 		},
 	}
 	decision := RecommendStrategy(baseline, []StrategyCandidate{
-		{Name: "hybrid", Report: &Report{RunID: "hybrid", GenerationMode: GenerationModeLLM, Metrics: Metrics{
+		{Name: "hybrid", Report: &Report{RunID: "hybrid", GenerationMode: GenerationModeLLM, EvaluationInputFingerprint: "eval-input-v1:synthetic", Metrics: Metrics{
 			TotalCases: 10, HitRate: 0.8, MRR: 0.72, FaithfulnessScore: 0.92,
 			DirectEvidenceHitRate: 0.82, RetrievalLatencyP95Ms: 110,
 		}}},
-		{Name: "semantic", Report: &Report{RunID: "semantic", GenerationMode: GenerationModeLLM, Metrics: Metrics{
+		{Name: "semantic", Report: &Report{RunID: "semantic", GenerationMode: GenerationModeLLM, EvaluationInputFingerprint: "eval-input-v1:synthetic", Metrics: Metrics{
 			TotalCases: 10, HitRate: 0.7, MRR: 0.8, FaithfulnessScore: 0.95,
 			DirectEvidenceHitRate: 0.8, RetrievalLatencyP95Ms: 110,
 		}}},
@@ -154,5 +154,28 @@ func TestRecommendStrategyAllowsOrdinaryMissErrorCountIncrease(t *testing.T) {
 				t.Fatalf("ordinary miss error text must not act as a runtime gate: %#v", decision)
 			}
 		})
+	}
+}
+
+func TestRecommendStrategyRejectsIncompleteEvidence(t *testing.T) {
+	baseline := syntheticQualityReport("baseline", GenerationModeRetrievalSummary)
+	baseline.Metrics.SpanAnnotatedCases = 3
+	baseline.Metrics.SpanHitRate = 1
+	baseline.Metrics.EvidenceRecall = 1
+	baseline.Metrics.CompleteEvidenceRate = 1
+	candidate := *baseline
+	candidate.RunID = "candidate"
+	check := func() StrategyDecision {
+		return RecommendStrategy(baseline, []StrategyCandidate{{Name: "candidate", Report: &candidate}}, DefaultStrategyPolicy())
+	}
+	if decision := check(); !decision.Approved {
+		t.Fatalf("unchanged evidence should pass: %#v", decision)
+	}
+	candidate.Metrics.EvidenceRecall = 0.5
+	candidate.Metrics.CompleteEvidenceRate = 0
+	decision := check()
+	reasons := strings.Join(decision.Evaluations[0].Reasons, " ")
+	if decision.Approved || !strings.Contains(reasons, "证据覆盖率") || !strings.Contains(reasons, "完整证据率") {
+		t.Fatalf("partial evidence must reject an otherwise equal candidate: %#v", decision)
 	}
 }

@@ -34,7 +34,7 @@ func TestRunFailOnRegressionRejectsIncomparableReports(t *testing.T) {
 			candidatePath := filepath.Join(root, "candidate.json")
 			outputPath := filepath.Join(root, "comparison.md")
 			for path, mode := range map[string]string{baselinePath: tc.baseline, candidatePath: tc.candidate} {
-				data := `{"run_id":"synthetic",` + mode + `"metrics":{"total_cases":1,"hit_rate":1,"faithfulness_score":1},"cases":[]}`
+				data := `{"run_id":"synthetic","evaluation_input_fingerprint":"eval-input-v1:synthetic",` + mode + `"metrics":{"total_cases":1,"hit_rate":1,"faithfulness_score":1},"cases":[]}`
 				if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -72,10 +72,10 @@ func TestRunFailOnRegressionRejectsIncomparableReports(t *testing.T) {
 
 func TestRunFailOnRegressionPreservesSameModeComparisons(t *testing.T) {
 	for _, mode := range []report.GenerationMode{report.GenerationModeMock, report.GenerationModeRetrievalSummary, report.GenerationModeLLM} {
-		for _, change := range []string{"none", "ordinary miss", "faithfulness", "generation P95", "candidate runtime", "baseline runtime"} {
+		for _, change := range []string{"none", "ordinary miss", "faithfulness", "generation P95", "candidate runtime", "baseline runtime", "different inputs", "missing fingerprint"} {
 			t.Run(string(mode)+"/"+change, func(t *testing.T) {
 				baseline := &report.Report{
-					RunID: "baseline", GenerationMode: mode,
+					RunID: "baseline", GenerationMode: mode, EvaluationInputFingerprint: "eval-input-v1:synthetic",
 					Metrics: report.Metrics{TotalCases: 1, HitRate: 1, MRR: 1, DirectEvidenceHitRate: 1, FaithfulnessScore: 1, RetrievalLatencyP95Ms: 100, GenerationLatencyP95Ms: 100},
 					Cases:   []report.CaseReport{{CaseID: "synthetic", Hit: true, DirectEvidenceHit: true}},
 				}
@@ -83,6 +83,10 @@ func TestRunFailOnRegressionPreservesSameModeComparisons(t *testing.T) {
 				candidate.RunID = "candidate"
 				candidate.Cases = append([]report.CaseReport(nil), baseline.Cases...)
 				switch change {
+				case "different inputs":
+					candidate.EvaluationInputFingerprint = "eval-input-v1:other"
+				case "missing fingerprint":
+					candidate.EvaluationInputFingerprint = ""
 				case "ordinary miss":
 					candidate.Metrics.HitRate = 0
 					candidate.Cases[0].Hit = false
@@ -120,6 +124,12 @@ func TestRunFailOnRegressionPreservesSameModeComparisons(t *testing.T) {
 				if strings.Contains(change, "runtime") {
 					if !strings.Contains(markdown, "## 无法比较") || !strings.Contains(markdown, "runtime_error") || strings.Contains(markdown, "## 指标差异") {
 						t.Fatalf("runtime failure comparison emitted normal deltas: %s", markdown)
+					}
+					return
+				}
+				if change == "different inputs" || change == "missing fingerprint" {
+					if !strings.Contains(markdown, "## 无法比较") || strings.Contains(markdown, "## 指标差异") {
+						t.Fatalf("different or unverified inputs emitted normal deltas: %s", markdown)
 					}
 					return
 				}

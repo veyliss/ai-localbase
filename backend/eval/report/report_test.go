@@ -484,7 +484,7 @@ func TestDiagnosticReportsCannotSupportStrategyComparison(t *testing.T) {
 func syntheticQualityReport(runID string, mode GenerationMode) *Report {
 	return &Report{
 		RunID:          runID,
-		GenerationMode: mode,
+		GenerationMode: mode, EvaluationInputFingerprint: "eval-input-v1:synthetic",
 		Metrics: Metrics{
 			TotalCases: 3, AnswerableCases: 3, HitRate: 1, MRR: 1,
 			FaithfulnessScore: 1, FaithfulnessEvaluatedCases: 3, DirectEvidenceHitRate: 1,

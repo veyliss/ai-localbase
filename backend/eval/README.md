@@ -288,6 +288,8 @@ go run ./eval/cmd/recommend_strategy \
 
 推荐器默认要求 Hit Rate、MRR、Faithfulness、直接证据命中率不下降，未支撑答案/陈述率和错误数不增加，检索与生成 P95 不超过 baseline 的 130%。没有候选通过时继续使用 baseline，不会自动修改生产配置。
 
+对比和推荐使用 `evaluation_input_fingerprint` 核对本轮题目、证据与命中阈值。一份夹具重复上传时，指纹基于上传前的题目和夹具校验值。缺少该字段的旧报告仍可查看，比较前需重新运行基线和候选。两份报告都有证据区间标注时，推荐器还要求证据覆盖率和完整证据率不下降。
+
 宿主机直接运行根目录的 baseline 包装脚本时，也可以通过环境变量覆盖容器内地址。尤其是 Docker 后端的 app-state 可能保存了 `http://host.docker.internal:11434`，该地址适用于容器，不一定能被宿主机上的 Go 评测进程访问：
 
 ```bash

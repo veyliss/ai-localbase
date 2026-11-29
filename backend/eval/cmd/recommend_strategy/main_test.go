@@ -39,6 +39,8 @@ func TestRecommendStrategyCLIExplainsGatesWithoutApplyingStrategy(t *testing.T) 
 		{"unknown candidate", report.GenerationModeLLM, "future", "", false, "候选 报告包含未知生成模式"},
 		{"failed baseline", report.GenerationModeLLM, report.GenerationModeLLM, "baseline", false, "baseline 报告存在"},
 		{"failed candidate", report.GenerationModeLLM, report.GenerationModeLLM, "candidate", false, "候选 报告存在"},
+		{"same count different inputs", report.GenerationModeLLM, report.GenerationModeLLM, "", false, "评测输入不一致"},
+		{"legacy inputs", report.GenerationModeLLM, report.GenerationModeLLM, "", false, "缺少评测输入指纹"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -52,9 +54,15 @@ func TestRecommendStrategyCLIExplainsGatesWithoutApplyingStrategy(t *testing.T) 
 				mode report.GenerationMode
 			}{{baselinePath, "baseline", tc.baselineMode}, {candidatePath, "candidate", tc.candidateMode}} {
 				rpt := &report.Report{
-					RunID: input.name, GenerationMode: input.mode,
+					RunID: input.name, GenerationMode: input.mode, EvaluationInputFingerprint: "eval-input-v1:synthetic",
 					Metrics: report.Metrics{TotalCases: 1, HitRate: 1, MRR: 1, DirectEvidenceHitRate: 1, FaithfulnessScore: 1, RetrievalLatencyP95Ms: 100, GenerationLatencyP95Ms: 100},
 					Cases:   []report.CaseReport{{CaseID: "synthetic", Hit: true}},
+				}
+				if input.name == "candidate" && tc.name == "same count different inputs" {
+					rpt.EvaluationInputFingerprint = "eval-input-v1:other"
+				}
+				if input.name == "candidate" && tc.name == "legacy inputs" {
+					rpt.EvaluationInputFingerprint = ""
 				}
 				if input.name == tc.runtimeRole {
 					rpt.Cases[0].Error = "generation failed: synthetic failure"

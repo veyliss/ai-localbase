@@ -10,15 +10,15 @@ import (
 func TestCompareReportsFindsMetricAndCaseRegression(t *testing.T) {
 	baseline := &Report{
 		RunID:          "baseline",
-		GenerationMode: GenerationModeLLM,
-		Metrics:        Metrics{HitRate: 0.8, MRR: 0.7, DirectEvidenceHitRate: 0.75, RetrievalLatencyP95Ms: 100},
-		Cases:          []CaseReport{{CaseID: "case-1", Hit: true, DirectEvidenceHit: true}},
+		GenerationMode: GenerationModeLLM, EvaluationInputFingerprint: "eval-input-v1:synthetic",
+		Metrics: Metrics{HitRate: 0.8, MRR: 0.7, DirectEvidenceHitRate: 0.75, RetrievalLatencyP95Ms: 100},
+		Cases:   []CaseReport{{CaseID: "case-1", Hit: true, DirectEvidenceHit: true}},
 	}
 	candidate := &Report{
 		RunID:          "candidate",
-		GenerationMode: GenerationModeLLM,
-		Metrics:        Metrics{HitRate: 0.7, MRR: 0.6, DirectEvidenceHitRate: 0.7, RetrievalLatencyP95Ms: 120},
-		Cases:          []CaseReport{{CaseID: "case-1", Hit: false, DirectEvidenceHit: false, UnsupportedAnswer: true, Error: "未命中", FailureCategory: offline.FailureCategoryRecallMiss}},
+		GenerationMode: GenerationModeLLM, EvaluationInputFingerprint: "eval-input-v1:synthetic",
+		Metrics: Metrics{HitRate: 0.7, MRR: 0.6, DirectEvidenceHitRate: 0.7, RetrievalLatencyP95Ms: 120},
+		Cases:   []CaseReport{{CaseID: "case-1", Hit: false, DirectEvidenceHit: false, UnsupportedAnswer: true, Error: "未命中", FailureCategory: offline.FailureCategoryRecallMiss}},
 	}
 
 	comparison := Compare(baseline, candidate)

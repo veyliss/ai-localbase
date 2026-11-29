@@ -24,11 +24,12 @@ const (
 
 // Report 完整评估报告
 type Report struct {
-	RunID          string         `json:"run_id"`
-	RunAt          time.Time      `json:"run_at"`
-	DatasetPath    string         `json:"dataset_path"`
-	GenerationMode GenerationMode `json:"generation_mode"`
-	MetricsVersion int            `json:"metrics_version"`
+	RunID                      string         `json:"run_id"`
+	RunAt                      time.Time      `json:"run_at"`
+	DatasetPath                string         `json:"dataset_path"`
+	GenerationMode             GenerationMode `json:"generation_mode"`
+	MetricsVersion             int            `json:"metrics_version"`
+	EvaluationInputFingerprint string         `json:"evaluation_input_fingerprint,omitempty"`
 	// PreflightWarnings records failed checks bypassed to produce a diagnostic report.
 	PreflightWarnings []string     `json:"preflight_warnings,omitempty"`
 	Metrics           Metrics      `json:"metrics"`
@@ -149,10 +150,11 @@ func BuildReport(runID string, datasetPath string, results []offline.CaseResult,
 	}
 
 	return &Report{
-		RunID:          runID,
-		RunAt:          time.Now(),
-		DatasetPath:    datasetReportName(datasetPath),
-		MetricsVersion: CurrentMetricsVersion,
+		RunID:                      runID,
+		RunAt:                      time.Now(),
+		DatasetPath:                datasetReportName(datasetPath),
+		MetricsVersion:             CurrentMetricsVersion,
+		EvaluationInputFingerprint: EvaluationInputFingerprint(dataset, nil, hitThreshold),
 		Metrics: Metrics{
 			TotalCases:                   aggMetrics.TotalCases,
 			AnswerableCases:              aggMetrics.AnswerableCases,
@@ -203,6 +205,9 @@ func reportValidityReasons(label string, value *Report) []string {
 	default:
 		reasons = append(reasons, fmt.Sprintf("%s 报告包含未知生成模式 %q，不能用于质量审批或比较", label, value.GenerationMode))
 	}
+	if strings.TrimSpace(value.EvaluationInputFingerprint) == "" {
+		reasons = append(reasons, fmt.Sprintf("%s 报告缺少评测输入指纹，请重新运行评测", label))
+	}
 
 	runtimeErrors := 0
 	for _, item := range value.Cases {
@@ -233,6 +238,9 @@ func comparisonValidityReasons(baseline, candidate *Report) []string {
 	}
 	if annotationCounts(baseline) != annotationCounts(candidate) {
 		reasons = append(reasons, "证据标注口径不一致：文档、Chunk、答案片段或证据区间的标注数量不同，不能比较对应命中率")
+	}
+	if baseline.EvaluationInputFingerprint != candidate.EvaluationInputFingerprint {
+		reasons = append(reasons, "评测输入不一致，无法比较不同题目、证据标注或命中阈值")
 	}
 	if baseline.GenerationMode != candidate.GenerationMode {
 		reasons = append(reasons, fmt.Sprintf("生成模式不一致：baseline=%s，候选=%s，不能比较生成质量或 P95 延迟", baseline.GenerationMode, candidate.GenerationMode))

@@ -34,7 +34,7 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   return (
     <ToastContext.Provider value={{ toasts, showToast }}>
       {children}
-      <div className="toast-container">
+      <div className="toast-container toast-container--passive">
         {toasts.map(toast => (
           <div key={toast.id} className={`toast toast-${toast.type}`}>
             {toast.message}

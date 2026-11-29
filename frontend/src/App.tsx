@@ -1886,44 +1886,30 @@ function AppContent() {
         setBackendReady(false)
         void waitForBackendReady(8, 1500)
       }
+      const scopeConflict = error instanceof ConversationScopeConflictError
+      inputConsumed = !scopeConflict
       if (isCurrentRequestActive()) {
-        setConversations((prev) =>
-          prev.map((conversation) =>
-            conversation.id === conversationId
-              ? {
-                  ...conversation,
-                  messages: conversation.messages.filter(
-                    (message) => message.id !== assistantMessageId,
-                  ),
-                  messageCount: conversation.messages.length - 1,
-                }
-              : conversation,
-          ),
-        )
+        const safeConversation = scopeConflict
+          ? createEmptyConversation(selectedScope.knowledgeBaseId, selectedScope.documentId)
+          : null
+        setConversations((prev) => {
+          const updated = prev.map((conversation) => {
+            if (conversation.id !== conversationId) return conversation
+
+            const messages = conversation.messages.filter((message) => (
+              message.id !== assistantMessageId && (!scopeConflict || message.id !== userMessage.id)
+            ))
+            const removed = conversation.messages.length - messages.length
+            return { ...conversation, messages, messageCount: conversation.messageCount - removed }
+          })
+          return safeConversation ? [safeConversation, ...updated] : updated
+        })
+        if (safeConversation) {
+          setActiveConversationId(safeConversation.id)
+          showToast('info', '知识库范围已更新，已切换到新会话。')
+        }
       }
-      if (error instanceof ConversationScopeConflictError) {
-        inputConsumed = false
-        const safeConversation = createEmptyConversation(
-          selectedScope.knowledgeBaseId,
-          selectedScope.documentId,
-        )
-        setConversations((prev) => [
-          safeConversation,
-          ...prev.map((conversation) => (
-            conversation.id === conversationId
-              ? {
-                  ...conversation,
-                  messages: conversation.messages.filter(
-                    (message) => message.id !== userMessage.id && message.id !== assistantMessageId,
-                  ),
-                  messageCount: conversation.messages.length - 2,
-                }
-              : conversation
-          )),
-        ])
-        setActiveConversationId(safeConversation.id)
-        showToast('info', '知识库范围已更新，已切换到新会话。')
-      } else {
+      if (!scopeConflict) {
         showToast('error', buildFriendlyChatError(error), 6000)
       }
     } finally {

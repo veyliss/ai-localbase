@@ -9,6 +9,10 @@
   gap: 10px;
 }
 
+.toast-container--passive {
+  pointer-events: none;
+}
+
 /* 窄屏底部是输入区，toast 回到顶部避免遮挡发送按钮 */
 @media (max-width: 768px) {
   .toast-container {
